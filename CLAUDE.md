@@ -14,7 +14,7 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 
 ## Weekly schedule (`pick_post`)
 - Any day: trade grades for a trade completed in the last 48 hours come first.
-- Mon: final scores of the newest officially scored week (from the ledger), else standings
+- Mon: final scores of the newest officially scored week (exact), else standings
 - Tue: final scores if Monday couldn't post them yet, else weekly awards, else power rankings
 - Wed: player of the day, else trade grades, else waiver wire
 - Thu: live matchup spotlight and scoreboard are switched off until saved lineups match an official week exactly (see Scores), so Thursday is a feature day for now
@@ -29,12 +29,14 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Settings at the top of `bot.py`: `DISPLAY_NAMES` (show a different team name on Instagram) and `TEAM_STYLES`.
 
 ## Scores (accuracy is non-negotiable)
-- This league sets lineups daily with 6 starter slots, and a week's score is every game locked in by a starter that day. Sleeper's public `matchups` data does NOT keep that: its `points` add up whoever started on the last day, and `players_points` include bench games. Records rebuilt from it matched the official standings for none of the 10 teams in either season. Use `matchup_data` only for who played whom and today's starters.
-- Exact sources only: official standings (roster `settings`: wins, losses, ties, fpts, fpts_against) and player game logs (`game_log`, `lines`).
-- A week's final score is the change in a team's official points between ledger weeks (`week_final`); both sides of each game must agree or the week is not used. Records at the time come from the ledger. The ledger starts with week 8 of 2026, so week 9 is the first week with exact scores; weeks before that and 2025 have no exact weekly scores (2025 official season records, ties and champion are exact).
-- Player numbers ("pts since added", player of the day/week, single-game throwbacks) are a player's own game-log points, whether started or not, and captions are told not to claim he was started. A player is credited to a team only if `held_since` shows that team has had him without a break since then.
-- Scoring format: each starter (6 slots) counts ONE locked game per week (Sleeper's lock), so a player's weekly `players_points` is his locked game, not his week total.
-- Live "locked so far" scores: `capture_lineups` saves Sleeper's live matchup points each day and, once a week is officially scored, checks the last saved live points against the official finals. Build the live post only after `lineups.json` shows a week with `checked` true.
+- Format: daily lineups, 6 starter slots, and each starter counts ONE locked game per week (or his last game if he never locked one). Bench players never count.
+- Sleeper's v1 `matchups` data is wrong for past weeks here (its `points` and starters drift). Use it only for who played whom and today's starters.
+- Exact weekly scores come from Sleeper's public GraphQL `matchup_legs_raw` (`legs()`, no login needed, the data the app uses). `exact_results()` rebuilds every team's record, points for and points against from it and uses it only if all of them equal the official standings; on 2026-12-21 they matched for all 10 teams in 2026 (weeks 1-8) and 2025 (weeks 1-17). The two 2025 ties were both in week 1.
+- `locked_starters()` lists each starter's locked game (`starters_games` game id, scored from the game log) and is shown only when the six add up exactly to the official team score (about 94% of 2026 team-weeks, 64% of 2025); otherwise posts show the team score alone.
+- Backup for this season: `ledger.json` saves the official standings every run; a week's final is the change in points for/against (`week_final` falls back to it).
+- Records shown are after the week on final scores, and going into the week on throwbacks (none for week 1).
+- Player numbers ("pts since added", player of the day/week, single-game throwbacks) are a player's own game-log points, whether started or not; captions must not say a team banked them. A player is credited to a team only if `held_since` shows that team has had him without a break since then.
+- Live "locked so far" scores: `capture_lineups` saves Sleeper's live points each day and, once a week is scored, checks the last saved values against the official finals. Build the live Thursday post only after `lineups.json` shows a week with `checked` true.
 
 ## Rules to keep
 - Never read or post Sleeper player nicknames; some contain slurs.
@@ -49,7 +51,7 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Throwback blowouts skip games where a team scored under half the weekly average (an unset lineup is not a story). Throwback labels state the true season rank ("2nd-best score this season"), never "best" unless it is.
 
 ## Status (as of 2026-12-21)
-- 2026-12-21: feature pool, injury-aware per-game draft cards, league history posts and exact scoring (ledger) merged to main. Earlier week scores from Sleeper's matchups were wrong; today's original Monday post used them and was replaced by the noon run.
+- 2026-12-21: feature pool, injury-aware per-game draft cards, league history posts and exact scoring (ledger) merged to main. Earlier week scores from Sleeper's v1 matchups were wrong (today's 1am Monday post had Coop Flagg beating Tank Commanders; it was really 148.0-143.5 Tank); every score now comes from verified matchup legs.
 - All 13 post types render from live league data with auto-fit (nothing clips) and centered, balanced headlines. Real GitHub runs with Claude-written text succeeded for Monday final scores and for demo previews of trade grades, trade flashback, draft class and player spotlight (`posts/demo/`).
 - Posting is off: the repo variable `POST_ENABLED` is not `true` yet. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has never been confirmed on a live run.
 - The owner says they replaced the Anthropic API key that appeared in a screenshot; confirm the new key is saved as the `ANTHROPIC_API_KEY` secret.

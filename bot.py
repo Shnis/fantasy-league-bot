@@ -6,6 +6,7 @@ import requests
 
 LEAGUE_ID = "1337328114803425280"
 SLEEPER = "https://api.sleeper.app/v1"
+GRAPHQL = "https://api.sleeper.app/graphql"   # public, no login: matchup_legs_raw has the exact weekly scores
 MODEL = "claude-haiku-5-5"          # for sharper writing you can try "claude-sonnet-5-5"
 ET = ZoneInfo("America/New_York")
 # Show a different team name on Instagram without changing it in Sleeper, e.g. {"Old name": "New name"}
@@ -134,10 +135,81 @@ def pairs(w):
     return [tuple(v) for v in g.values() if len(v) == 2]
 
 
-def week_final(C, w):
-    """Exact final results of week w: the change in each team's official points and record from the week
-    before. {roster_id: {"pts", "opp", "res" W/L/T, "rec" record after that week, "vs" opponent}}, or None
-    when the ledger doesn't have both weeks or anything fails to add up."""
+def legs(lid, w):
+    """Sleeper's matchup legs for one week: exact final scores (the points the Sleeper app shows, with each
+    starter's locked game), unlike the v1 matchups. Cached per run."""
+    key = f"legs:{lid}:{w}"
+    if key not in _cache:
+        q = ('{ matchup_legs_raw(league_id: "%s", round: %d) '
+             '{ roster_id matchup_id points custom_points starters starters_games } }' % (lid, w))
+        r = requests.post(GRAPHQL, json={"query": q}, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        if d.get("errors"):
+            raise RuntimeError(f"matchup legs: {d['errors'][0].get('message')}")
+        _cache[key] = (d.get("data") or {}).get("matchup_legs_raw") or []
+    return _cache[key]
+
+
+def exact_results(C, lid):
+    """{week: {roster_id: {"pts", "opp", "res" W/L/T, "rec" record after that week, "vs", "starters"}}} for every
+    scored regular-season week of one season, rebuilt from the matchup legs. Used only when the rebuilt records,
+    points for and points against equal Sleeper's official standings exactly; otherwise {} (nothing is shown)."""
+    key = f"exact:{lid}"
+    if key in C:
+        return C[key]
+    C[key] = {}
+    lg = C["league"] if lid == LEAGUE_ID else sleeper(f"/league/{lid}")
+    st = lg.get("settings") or {}
+    last = min(st.get("last_scored_leg") or 0, (st.get("playoff_week_start") or 99) - 1)
+    official = {r["roster_id"]: r.get("settings") or {} for r in sleeper(f"/league/{lid}/rosters") or []}
+    run = {rid: {"w": 0, "l": 0, "t": 0, "pf": 0.0, "pa": 0.0} for rid in official}
+    out = {}
+    try:
+        for w in range(1, last + 1):
+            games = {}
+            for m in legs(lid, w):
+                if m.get("matchup_id"):
+                    games.setdefault(m["matchup_id"], []).append(m)
+            week = {}
+            for pair in games.values():
+                if len(pair) != 2:
+                    continue
+                a, b = pair
+                pts = lambda m: m["custom_points"] if m.get("custom_points") is not None else (m.get("points") or 0)
+                for me, them in ((a, b), (b, a)):
+                    p, o = round(pts(me), 2), round(pts(them), 2)
+                    res = "T" if abs(p - o) < .001 else "W" if p > o else "L"
+                    t = run[me["roster_id"]]
+                    t[{"W": "w", "L": "l", "T": "t"}[res]] += 1
+                    t["pf"] += p
+                    t["pa"] += o
+                    week[me["roster_id"]] = {"pts": p, "opp": o, "res": res, "rec": record(t), "vs": them["roster_id"],
+                                             "starters": [x for x in me.get("starters") or [] if x and x != "0"],
+                                             "locks": me.get("starters_games") or {}}
+            out[w] = week
+    except Exception as ex:
+        print(f"exact scores unavailable for league {lid}: {ex}")
+        return C[key]
+    for rid, s in official.items():
+        t = run[rid]
+        if ((t["w"], t["l"], t["t"]) != (s.get("wins", 0), s.get("losses", 0), s.get("ties", 0))
+                or abs(t["pf"] - (s.get("fpts", 0) + s.get("fpts_decimal", 0) / 100)) > .01
+                or abs(t["pa"] - (s.get("fpts_against", 0) + s.get("fpts_against_decimal", 0) / 100)) > .01):
+            print(f"exact scores for league {lid} do NOT match the official standings (roster {rid}); not used")
+            return C[key]
+    C[key] = out
+    return out
+
+
+def week_final(C, w, lid=LEAGUE_ID):
+    """Exact final results of week w: from the verified matchup legs, else (this season) from the saved ledger of
+    official standings. {roster_id: {"pts", "opp", "res", "rec", "vs", ...}} or None."""
+    ex = exact_results(C, lid).get(w)
+    if ex:
+        return ex
+    if lid != LEAGUE_ID:
+        return None
     L = ledger(C)
     a, b = L.get(str(w)), L.get(str(w - 1))
     if not a or not b:
@@ -163,9 +235,36 @@ def week_final(C, w):
     return out if out and all("vs" in v for v in out.values()) else None
 
 
-def final_games(C, w):
-    """[(winner rid, loser rid, tied?)] for week w from week_final, biggest score first, or None."""
-    f = week_final(C, w)
+def record_before(C, w, rid, lid=LEAGUE_ID):
+    """A team's record going into week w, or None if unknown or week 1 (0-0 says nothing)."""
+    if w == 1:
+        return None
+    f = week_final(C, w - 1, lid)
+    return f[rid]["rec"] if f and rid in f else None
+
+
+def locked_starters(C, w, rid, lid=LEAGUE_ID):
+    """[(player id, locked points)] for a team's starters in week w, best first: each starter's locked game (or
+    his last game of the week if he never locked one). Returned only when they add up exactly to the official
+    team score; otherwise None, so a breakdown is never shown wrong."""
+    f = week_final(C, w, lid)
+    if not f or rid not in f or "starters" not in f[rid]:
+        return None
+    season = str(C["league"].get("season")) if lid == LEAGUE_ID else str(sleeper(f"/league/{lid}").get("season"))
+    out = []
+    for pid in f[rid]["starters"]:
+        games = [g for g in game_log(C, pid, season) if g["week"] == w]
+        lock = f[rid]["locks"].get(pid)
+        g = next((g for g in games if g["game_id"] == lock), None) if lock else (games[-1] if games else None)
+        out.append((pid, g["fp"] if g else 0.0))
+    if abs(sum(v for _, v in out) - f[rid]["pts"]) > .01:
+        return None
+    return sorted(out, key=lambda x: x[1], reverse=True)
+
+
+def final_games(C, w, lid=LEAGUE_ID):
+    """[(winner rid, loser rid, tied?)] for week w, biggest score first, or None."""
+    f = week_final(C, w, lid)
     if not f:
         return None
     seen, out = set(), []
@@ -259,12 +358,12 @@ def min_games(C):
     return max(5, most // 3)
 
 
-def game_log(C, pid):
-    """[{"date", "week", "fp"}] for every game a player played this season, oldest first. Game logs are exact."""
+def game_log(C, pid, season=None):
+    """[{"date", "week", "fp", "game_id"}] for every game a player played in a season, oldest first (exact)."""
     log = sleeper(f"https://api.sleeper.app/stats/nba/player/{pid}?season_type=regular"
-                  f"&season={C['league'].get('season')}&grouping=week") or {}
-    out = [{"date": g.get("date") or "", "week": int(w), "fp": fantasy(g["stats"], C)}
-           for w in log for g in log[w] or [] if (g.get("stats") or {}).get("min")]
+                  f"&season={season or C['league'].get('season')}&grouping=week") or {}
+    out = [{"date": g.get("date") or "", "week": int(w), "fp": fantasy(g["stats"], C), "game_id": g.get("game_id")}
+           for w in log for g in log[w] or [] if (g.get("stats") or {}).get("min") or (g.get("stats") or {}).get("sp")]
     return sorted(out, key=lambda g: g["date"])
 
 
@@ -819,9 +918,12 @@ def waiver_wins(C, used):
     return spec("list", "WAIVER WIRE WINS", rows, facts, lead=f"{rows[0]['name']}, the best pickup of the season")
 
 
-def ledger_weeks(C):
-    """Weeks this season whose exact final scores are known, oldest first."""
-    return [w for w in sorted(int(k) for k in ledger(C)) if week_final(C, w)]
+def ledger_weeks(C, lid=LEAGUE_ID):
+    """Weeks of a season whose exact final scores are known, oldest first."""
+    weeks = set(exact_results(C, lid))
+    if lid == LEAGUE_ID:
+        weeks |= {int(k) for k in ledger(C)}
+    return [w for w in sorted(weeks) if week_final(C, w, lid)]
 
 
 def form_guide(C, used):
@@ -887,22 +989,25 @@ def then_and_now(C, used):
 
 
 def throwback(C, used):
-    """A moment from league history, using only exact numbers: official final scores saved in the ledger
-    (photo finishes, record scores, blowouts, with records at the time) and single games from game logs."""
+    """A moment from league history, using only exact numbers: verified final scores for every week of this
+    season and last (photo finishes, record scores, blowouts, with records going in and the locked starters when
+    they add up exactly) and single games from game logs."""
     moments = []
-    fin_weeks = [w for w in ledger_weeks(C) if w <= C["scored"] - 1]        # at least a week old
-    for w in fin_weeks:
-        f, games = week_final(C, w), final_games(C, w)
-        typical = sum(v["pts"] for v in f.values()) / len(f)
-        close = [g for g in games if f[g[0]]["pts"] - f[g[1]]["pts"] <= 1.0]
-        if close:
-            moments.append(("tie", len(close) * 10 - min(f[g[0]]["pts"] - f[g[1]]["pts"] for g in close),
-                            f"throwback:tie:{C['league'].get('season')}:{w}", w, close))
-        for g in games:
-            if f[g[1]]["pts"] < typical / 2:
-                continue                                 # an unset lineup is not a story
-            moments.append(("score", f[g[0]]["pts"], f"throwback:score:{C['league'].get('season')}:{w}:{g[0]}", w, g))
-            moments.append(("blowout", f[g[0]]["pts"] - f[g[1]]["pts"], f"throwback:blowout:{C['league'].get('season')}:{w}:{g[0]}", w, g))
+    for lid, season in history_leagues(C):
+        weeks = [w for w in ledger_weeks(C, lid) if lid != LEAGUE_ID or w <= C["scored"] - 1]   # at least a week old
+        for w in weeks:
+            f, games = week_final(C, w, lid), final_games(C, w, lid)
+            typical = sum(v["pts"] for v in f.values()) / len(f)
+            close = [g for g in games if f[g[0]]["pts"] - f[g[1]]["pts"] <= 1.0]
+            if close:
+                moments.append(("tie", len(close) * 10 - min(f[g[0]]["pts"] - f[g[1]]["pts"] for g in close),
+                                f"throwback:tie:{season}:{w}", (lid, season, w), close))
+            for g in games:
+                if f[g[1]]["pts"] < typical / 2:
+                    continue                             # an unset lineup is not a story
+                moments.append(("score", f[g[0]]["pts"], f"throwback:score:{season}:{w}:{g[0]}", (lid, season, w), g))
+                moments.append(("blowout", f[g[0]]["pts"] - f[g[1]]["pts"], f"throwback:blowout:{season}:{w}:{g[0]}",
+                                (lid, season, w), g))
     old = str(TODAY - datetime.timedelta(days=10))
     every = []                                           # every game by a rostered player, for honest rankings
     for pid, v in lines(C, list(C["own"])).items():
@@ -942,35 +1047,45 @@ def throwback_spec(C, mo, rank=1):
             f"Also big that night: {plabel(p)} {v:,.1f} ({nm(held_since(C, p, day))})" for p, v in night]
         return spec("player", f"THROWBACK · {when_:%b %-d}".upper(), rows, facts, key=key,
                     lead=f"{plabel(pid)}'s {value:,.1f}-point game on {when_:%b %-d}")
-    w = mo[3]
-    f = week_final(C, w)
-    before = ledger(C).get(str(w - 1)) or {}
-    then = lambda r: record(before[str(r)]) if str(r) in before else None
+    lid, season, w = mo[3]
+    names = league_names(C, lid)                         # current team names, even for last season
+    nm = lambda r: names.get(r, f"Team {r}")
+    f = week_final(C, w, lid)
+    then = lambda r: record_before(C, w, r, lid)
     line = lambda g: (f"{nm(g[0])} {f[g[0]]['pts']:,.1f}, {nm(g[1])} {f[g[1]]['pts']:,.1f}"
                       f" ({'tied' if g[2] else nm(g[0]) + ' won'}; records going in: "
                       f"{nm(g[0])} {then(g[0])}, {nm(g[1])} {then(g[1])})")
     if kind == "tie":
         close = mo[4]
-        games = final_games(C, w)
+        games = final_games(C, w, lid)
         rows = [{"a": (nm(g[0]), f[g[0]]["pts"]), "b": (nm(g[1]), f[g[1]]["pts"]), "ra": then(g[0]), "rb": then(g[1]),
                  "note": "Photo finish · tied" if g[2] else f"Photo finish · won by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}"}
                 for g in close]
         rows += [{"a": (nm(g[0]), f[g[0]]["pts"]), "b": (nm(g[1]), f[g[1]]["pts"]), "ra": then(g[0]), "rb": then(g[1])}
                  for g in games if g not in close]
-        facts = [f"Throwback to week {w}, {season}: official final scores. {len(close)} matchup"
+        facts = [f"Throwback to week {w}, {season}: official final scores (records are going into that week). {len(close)} matchup"
                  f"{'s were' if len(close) > 1 else ' was'} decided by a point or less."] + [
             "Photo finish: " + line(g) for g in close] + [line(g) for g in games if g not in close]
         return spec("games", f"THROWBACK · WEEK {w}, {season}", rows, facts, key=key,
                     lead=f"the {'photo finishes' if len(close) > 1 else 'photo finish'} in week {w}")
     g = mo[4]
     nth = "" if rank == 1 else f"{ordinal(rank)}-"
-    note = {"score": f"{nth}best score this season · {f[g[0]]['pts']:,.1f}".capitalize(),
-            "blowout": f"{nth}biggest blowout this season · won by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}".capitalize()}[kind]
-    games = [g] + [x for x in final_games(C, w) if x != g]
+    tops = [locked_starters(C, w, r, lid) for r in g[:2]]
+    if all(tops):                                        # both teams' locked starters add up exactly: show them
+        what = {"score": f"{nm(g[0])} put up {f[g[0]]['pts']:,.1f}, the {nth}best weekly score in the last two seasons",
+                "blowout": f"{nm(g[0])} beat {nm(g[1])} by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}, the {nth}biggest blowout in the last two seasons"}[kind]
+        rows = [{"name": nm(r), "pts": f[r]["pts"], "rec": f"{then(r)} going in" if then(r) else "",
+                 "top": [(plabel(p), v) for p, v in t[:6]]} for r, t in zip(g[:2], tops)]
+        facts = [f"Throwback to week {w}, {season}: {what}.", "Official final: " + line(g)] + [
+            f"{nm(r)} starters' locked scores: " + "; ".join(f"{plabel(p)} {v:,.1f}" for p, v in t) for r, t in zip(g[:2], tops)]
+        return spec("h2h", f"THROWBACK · WEEK {w}, {season}", rows, facts, key=key, lead=f"{nm(g[0])} vs {nm(g[1])} in week {w}, {season}")
+    note = {"score": f"{nth}best score of the last two seasons · {f[g[0]]['pts']:,.1f}".capitalize(),
+            "blowout": f"{nth}biggest blowout of the last two seasons · won by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}".capitalize()}[kind]
+    games = [g] + [x for x in final_games(C, w, lid) if x != g]
     rows = [{"a": (nm(x[0]), f[x[0]]["pts"]), "b": (nm(x[1]), f[x[1]]["pts"]), "ra": then(x[0]), "rb": then(x[1]),
              **({"note": note} if x == g else {})} for x in games]
-    what = {"score": f"{nm(g[0])} put up {f[g[0]]['pts']:,.1f}, the {nth}best official weekly score this season",
-            "blowout": f"{nm(g[0])} beat {nm(g[1])} by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}, the {nth}biggest blowout this season"}[kind]
+    what = {"score": f"{nm(g[0])} put up {f[g[0]]['pts']:,.1f}, the {nth}best weekly score in the last two seasons",
+            "blowout": f"{nm(g[0])} beat {nm(g[1])} by {f[g[0]]['pts'] - f[g[1]]['pts']:,.1f}, the {nth}biggest blowout in the last two seasons"}[kind]
     facts = [f"Throwback to week {w}, {season}: {what}. Records shown are going into that week.",
              "Official final: " + line(g)] + ["Rest of that week: " + line(x) for x in games[1:]]
     return spec("games", f"THROWBACK · WEEK {w}, {season}", rows, facts, key=key, lead=f"{nm(g[0])} vs {nm(g[1])} in week {w}")
@@ -1349,7 +1464,7 @@ def render_html(kind, topic, rows, headline, league_name):
             for i, r in enumerate(rows, 1))
     elif kind == "games":
         def side(t, other, rec=None):
-            return (f'<div class="side{" win" if t[1] > other[1] else ""}"><span class="bar"></span>{logo_html(t[0], 50)}'
+            return (f'<div class="side{" win" if t[1] >= other[1] else ""}"><span class="bar"></span>{logo_html(t[0], 50)}'
                     f'<div class="name">{e(t[0])}' + (f' <span class="rec">{e(rec)}</span>' if rec else "") +
                     f'</div><div class="pts">{t[1]:,.1f}</div></div>')
         body = "".join(f'<div class="game{" hot" if r.get("note") else ""}">'
