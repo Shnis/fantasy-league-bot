@@ -1,8 +1,7 @@
 """Daily fantasy league Instagram bot.  `python bot.py make`, then `python bot.py post`."""
-import datetime, json, os, sys, time, textwrap
+import datetime, html, json, os, sys, time
 from zoneinfo import ZoneInfo
 import requests
-from PIL import Image, ImageDraw, ImageFont
 
 LEAGUE_ID = "1337328114803425280"
 SLEEPER = "https://api.sleeper.app/v1"
@@ -35,12 +34,14 @@ def load():
 
 def standings(teams, week):
     rows = sorted(teams.values(), key=lambda t: (t["w"], t["pf"]), reverse=True)
-    return "STANDINGS", [f"{i}. {t['name']}  {t['w']}-{t['l']}" for i, t in enumerate(rows, 1)]
+    return "list", "STANDINGS", [
+        {"name": t["name"], "big": f"{t['w']}-{t['l']}", "small": f"{t['pf']:,.0f} PTS"} for t in rows]
 
 
 def scoring(teams, week):
     rows = sorted(teams.values(), key=lambda t: t["pf"], reverse=True)
-    return "SCORING LEADERS", [f"{i}. {t['name']}  {t['pf']:,.0f}" for i, t in enumerate(rows, 1)]
+    return "list", "SCORING LEADERS", [
+        {"name": t["name"], "big": f"{t['pf']:,.0f}", "small": f"{t['w']}-{t['l']}"} for t in rows]
 
 
 def matchups(teams, week):
@@ -49,11 +50,9 @@ def matchups(teams, week):
         if m.get("matchup_id"):
             games.setdefault(m["matchup_id"], []).append(
                 (teams[m["roster_id"]]["name"], m.get("points") or 0))
-    lines = []
-    for g in games.values():
-        if len(g) == 2 and (g[0][1] or g[1][1]):
-            lines += [f"{g[0][0]}  {g[0][1]:,.1f}", f"  vs {g[1][0]}  {g[1][1]:,.1f}"]
-    return f"WEEK {week} SCOREBOARD (SO FAR)", lines
+    rows = [{"a": g[0], "b": g[1]} for g in games.values()
+            if len(g) == 2 and (g[0][1] or g[1][1])]
+    return "games", f"WEEK {week} SCOREBOARD", rows
 
 
 def moves(teams, week):
@@ -61,14 +60,15 @@ def moves(teams, week):
     txs = [t for t in sleeper(f"/league/{LEAGUE_ID}/transactions/{week}")
            if t.get("status") == "complete" and t.get("status_updated", 0) > cutoff]
     if not txs:
-        return "TRANSACTIONS", []
+        return "cards", "TRANSACTION WIRE", []
     players = sleeper("/players/nba")
 
     def name(pid):
         return players.get(pid, {}).get("full_name") or "a player"
 
-    lines = []
-    for t in sorted(txs, key=lambda t: t["type"] != "trade")[:6]:
+    cards = []
+    for t in sorted(txs, key=lambda t: t["type"] != "trade")[:5]:
+        lines = []
         for key, verb in (("adds", "gets"), ("drops", "drops")):
             if key == "drops" and t["type"] == "trade":
                 continue
@@ -76,7 +76,17 @@ def moves(teams, week):
                 lines.append(f"{teams[rid]['name']} {verb} {name(pid)}")
         for p in t.get("draft_picks") or []:
             lines.append(f"{teams[p['owner_id']]['name']} gets a {p['season']} round {p['round']} pick")
-    return "TRANSACTION WIRE", lines[:12]
+        if lines:
+            cards.append({"tag": "TRADE" if t["type"] == "trade" else "WAIVER MOVE", "lines": lines[:5]})
+    return "cards", "TRANSACTION WIRE", cards
+
+
+def as_text(kind, rows):
+    if kind == "list":
+        return [f"{i}. {r['name']}  {r['big']}  {r['small']}" for i, r in enumerate(rows, 1)]
+    if kind == "games":
+        return [f"{r['a'][0]} {r['a'][1]:,.1f} vs {r['b'][0]} {r['b'][1]:,.1f}" for r in rows]
+    return [f"{c['tag']}: " + "; ".join(c["lines"]) for c in rows]
 
 
 # ---------- Claude ----------
@@ -108,33 +118,86 @@ def write_post(title, lines):
 
 
 # ---------- image ----------
-def draw(headline, title, lines, league_name):
-    W, H = 1080, 1350
-    img = Image.new("RGB", (W, H), "#0f172a")
-    d = ImageDraw.Draw(img)
+CSS = """
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1080px;height:1350px;overflow:hidden;font-family:'Inter','Helvetica Neue',Arial,sans-serif;color:#fff;
+ background:radial-gradient(900px 700px at 100% 0%,rgba(139,92,246,.55),transparent 60%),
+ radial-gradient(800px 600px at 0% 100%,rgba(168,85,247,.30),transparent 60%),#07040d;
+ display:flex;flex-direction:column;padding:64px 64px 48px}
+.top{display:flex;justify-content:space-between;align-items:center;font-weight:700;letter-spacing:.14em;font-size:24px;color:#c4b5fd}
+.pill{padding:10px 22px;border:2px solid #8b5cf6;border-radius:999px;background:rgba(139,92,246,.15);color:#fff}
+.tag{margin-top:44px;font-weight:800;letter-spacing:.22em;font-size:26px;color:#c084fc}
+h1{font-family:'Anton','Impact','Arial Narrow',sans-serif;font-weight:400;text-transform:uppercase;line-height:1.02;
+ margin:10px 0 0;max-height:330px;overflow:hidden;
+ background:linear-gradient(180deg,#fff 30%,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent}
+.bar{height:6px;width:180px;margin:26px 0 28px;border-radius:3px;background:linear-gradient(90deg,#a855f7,#6d28d9)}
+.body{flex:1;display:flex;flex-direction:column;gap:12px;min-height:0}
+.row,.game,.card{background:rgba(139,92,246,.10);border:1.5px solid rgba(196,181,253,.22);border-radius:18px}
+.row{flex:1;max-height:92px;display:flex;align-items:center;padding:0 24px;gap:22px}
+.rank{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;
+ font-family:'Anton',Impact,sans-serif;font-size:30px;background:#1a1129;color:#c4b5fd;flex:none}
+.row.top3 .rank{background:linear-gradient(135deg,#a855f7,#6d28d9);color:#fff}
+.row.top3{border-color:#a855f7;background:rgba(139,92,246,.20)}
+.name{flex:1;font-weight:700;font-size:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.big{font-family:'Anton',Impact,sans-serif;font-size:40px;letter-spacing:.02em}
+.small{font-size:22px;font-weight:600;color:#a78bfa;width:150px;text-align:right}
+.game{flex:1;max-height:200px;display:flex;flex-direction:column;justify-content:center;padding:0 28px;gap:6px}
+.side{display:flex;align-items:center;gap:18px;font-size:34px;font-weight:700}
+.side .name{font-size:34px}
+.side .pts{font-family:'Anton',Impact,sans-serif;font-size:44px;color:#9d8bc9}
+.side.win .pts{color:#fff}.side.win .name{color:#fff}.side:not(.win) .name{color:#b8aad8}
+.win .dot{background:#a855f7}.dot{width:12px;height:12px;border-radius:50%;background:transparent;flex:none}
+.card{flex:1;max-height:230px;padding:22px 28px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.chip{align-self:flex-start;font-weight:800;font-size:20px;letter-spacing:.2em;padding:6px 14px;border-radius:8px;
+ background:linear-gradient(135deg,#a855f7,#6d28d9)}
+.card p{font-size:29px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot{margin-top:20px;display:flex;justify-content:space-between;font-weight:700;letter-spacing:.16em;font-size:20px;color:#7c6aa8}
+"""
 
-    def font(size):
-        return ImageFont.load_default(size)
 
-    def clean(s):
-        return "".join(c for c in s if ord(c) < 0x2500)
+def render_html(kind, topic, rows, headline, league_name):
+    e = html.escape
+    n = len(headline)
+    size = 150 if n <= 14 else 124 if n <= 24 else 100 if n <= 34 else 84
+    if kind == "list":
+        body = "".join(
+            f'<div class="row{" top3" if i <= 3 else ""}"><div class="rank">{i}</div>'
+            f'<div class="name">{e(r["name"])}</div><div class="big">{e(r["big"])}</div>'
+            f'<div class="small">{e(r["small"])}</div></div>' for i, r in enumerate(rows, 1))
+    elif kind == "games":
+        def side(t, other):
+            return (f'<div class="side{" win" if t[1] > other[1] else ""}"><span class="dot"></span>'
+                    f'<div class="name">{e(t[0])}</div><div class="pts">{t[1]:,.1f}</div></div>')
+        body = "".join(f'<div class="game">{side(r["a"], r["b"])}{side(r["b"], r["a"])}</div>' for r in rows)
+    else:
+        body = "".join(
+            f'<div class="card"><div class="chip">{e(c["tag"])}</div>'
+            + "".join(f"<p>{e(x)}</p>" for x in c["lines"]) + "</div>" for c in rows)
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@600;700;800&display=swap" rel="stylesheet">
+<style>{CSS}</style></head><body>
+<div class="top"><div class="pill">{e(league_name.upper())}</div><div>{TODAY:%b %d, %Y}</div></div>
+<div class="tag">{e(topic)}</div>
+<h1 style="font-size:{size}px">{e(headline)}</h1>
+<div class="bar"></div>
+<div class="body">{body}</div>
+<div class="foot"><span>FANTASY BASKETBALL DYNASTY</span><span>DAILY REPORT</span></div>
+</body></html>"""
 
-    def fit(s, size, width):
-        s = clean(s)
-        while d.textlength(s, font=font(size)) > width and len(s) > 2:
-            s = s[:-2] + "…"
-        return s
 
-    d.rectangle((0, 0, W, 400), fill="#c2410c")
-    d.text((60, 50), fit(f"{league_name.upper()}  |  {title}", 30, 960), font=font(30), fill="white")
-    for i, part in enumerate(textwrap.wrap(clean(headline).upper(), 18)[:3]):
-        d.text((60, 120 + i * 88), fit(part, 76, 960), font=font(76), fill="white",
-               stroke_width=2, stroke_fill="white")
-    step = min(80, 870 // max(len(lines), 1))
-    size = min(36, int(step * 0.55))
-    for i, line in enumerate(lines):
-        d.text((60, 440 + i * step), fit(line, size, 960), font=font(size), fill="white")
-    img.save(JPG, quality=92)
+def draw(kind, topic, rows, headline, league_name):
+    from playwright.sync_api import sync_playwright
+    page_html = render_html(kind, topic, rows, headline, league_name)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1080, "height": 1350})
+        page.set_content(page_html, wait_until="load", timeout=60000)
+        try:
+            page.evaluate("document.fonts.ready.then(() => true)")
+        except Exception:
+            pass
+        page.screenshot(path=JPG, type="jpeg", quality=92)
+        browser.close()
 
 
 def make():
@@ -148,13 +211,13 @@ def make():
         return
     week = (league.get("settings") or {}).get("leg") or 1
     plan = [standings, matchups, moves, matchups, scoring, matchups, matchups]  # Mon..Sun
-    title, lines = moves(teams, week)          # fresh moves jump the queue
-    if not lines:
-        title, lines = plan[TODAY.weekday()](teams, week)
-    if not lines:
-        title, lines = standings(teams, week)
-    post = write_post(title, lines)
-    draw(post["headline"], title, lines, league.get("name", "Dynasty League"))
+    kind, topic, rows = moves(teams, week)      # fresh moves jump the queue
+    if not rows:
+        kind, topic, rows = plan[TODAY.weekday()](teams, week)
+    if not rows:
+        kind, topic, rows = standings(teams, week)
+    post = write_post(topic, as_text(kind, rows))
+    draw(kind, topic, rows, post["headline"], league.get("name", "Dynasty League"))
     with open(META, "w", encoding="utf-8") as f:
         json.dump(post, f, ensure_ascii=False)
 
