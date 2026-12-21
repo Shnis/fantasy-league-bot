@@ -1092,7 +1092,13 @@ def throwback_spec(C, mo, rank=1):
 
 
 FEATURES = ["draft_review", "past_trade_impact", "trade_idea", "rookie_ladder", "pick_bank", "waiver_wins",
-            "form_guide", "then_and_now", "throwback"]
+            "form_guide", "then_and_now", "throwback", "power_rankings", "weekly_awards", "player_spotlight",
+            "waiver_wire", "standings", "past_week_grades"]
+
+
+def past_week_grades(C, used):
+    """Grades for a trade from the last seven days that hasn't been covered yet."""
+    return trade_grades(C, used, 168)
 
 
 def feature(C, used):
@@ -1557,16 +1563,15 @@ def attempt(fn, C, used, *args):
 
 
 def pick_post(C, used):
+    """Two fixed rules, then variety: a fresh trade always comes first, and a newly finished week's final scores
+    go out on Monday (or Tuesday if scoring is late). Every other day is a feature: the three post types that
+    have gone longest without running are built and Claude picks the best story."""
     wd = TODAY.weekday()           # Mon=0 ... Sun=6
-    chain = [(trade_grades, (48,))]               # a fresh trade always gets covered first
-    chain += [[(final_scores, ()), (standings, ())],                                     # Mon
-              [(final_scores, ()), (weekly_awards, ()), (power_rankings, ())],            # Tue
-              [(player_spotlight, ()), (trade_grades, (168,)), (waiver_wire, ())],        # Wed
-              [(matchup_spotlight, ()), (scoreboard, ()), (feature, ())],                 # Thu
-              [(feature, ()), (player_spotlight, ())],                                     # Fri
-              [(feature, ()), (player_spotlight, ())],                                     # Sat
-              [(power_rankings, ()), (player_spotlight, ())]][wd]                         # Sun
-    for fn, args in chain + [(standings, ())]:
+    chain = [(trade_grades, (48,))]
+    if wd in (0, 1):
+        chain.append((final_scores, ()))
+    chain += [(feature, ()), (player_spotlight, ()), (standings, ())]
+    for fn, args in chain:
         s = attempt(fn, C, used, *args)
         if s and s["rows"]:
             return s

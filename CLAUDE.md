@@ -12,14 +12,12 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 ## Demo previews
 - Actions → daily-post → Run workflow with `demo` set to post types (e.g. `trade_grades,draft_review`) renders them with real headlines and captions into `posts/demo/`. A demo run never posts and never touches the daily post, `used.json` or the snapshot. Locally: `python bot.py demo <types>`.
 
-## Weekly schedule (`pick_post`)
-- Any day: trade grades for a trade completed in the last 48 hours come first.
-- Mon: final scores of the newest officially scored week (exact), else standings
-- Tue: final scores if Monday couldn't post them yet, else weekly awards, else power rankings
-- Wed: player of the day, else trade grades, else waiver wire
-- Thu: live matchup spotlight and scoreboard are switched off until saved lineups match an official week exactly (see Scores), so Thursday is a feature day for now
-- Thu, Fri and Sat: a **feature** from the pool (`FEATURES`), else player of the day. `feature()` builds the three features that ran least recently (by the `type` saved in each day's json) and has Claude pick the best story, so posts keep changing. Pool: draft class report card (`draft_review`; the class featured least recently), trade flashback, hypothetical trade idea, rookie ladder, future pick bank, waiver wire wins, form guide (hot/cold vs season average), then and now (last season vs this one), throwback (photo-finish weeks, monster individual weeks, record scores, blowouts; each moment used once). The owner wants variety and creativity over a fixed format: add to the pool rather than pinning a day to one post.
-- Sun: power rankings, else player of the day
+## Schedule (`pick_post`): variety first
+- The owner wants unique, creative posts that change day to day, not the same template every week. Only two rules are fixed:
+  - Any day: grades for a trade completed in the last 48 hours come first.
+  - Mon (or Tue if Sleeper's scoring is late): final scores of a newly finished week, with records.
+- Every other day is a **feature** from the pool (`FEATURES`): `feature()` builds the three post types that have gone longest without running (by the `type` saved in each day's json) and has Claude pick the best story. Pool: draft class report card, trade flashback, hypothetical trade idea, rookie ladder, future pick bank, waiver wire wins, form guide, then and now, throwback (exact photo finishes, record scores and blowouts from both seasons with locked starters, monster single games), power rankings, weekly awards, player of the day, transaction wire, standings, trade grades from the last week. Fallbacks: player of the day, then standings.
+- New post ideas go into the pool; don't pin a day to one post.
 
 ## Design
 Purple and black court theme: a solid purple "painted lane" header holds the headline (Archivo Black, centered with balanced line breaks); jersey-style numerals in Anton; DM Sans text; faint court line art that rotates daily; box-score rules rather than rounded cards; the post type is a sentence-case tab centered on the lane edge. Layout kinds in `render_html`: `list`, `games`, `cards`, `grades`, `h2h`, `swap`, `player`, `draft`.
