@@ -179,8 +179,9 @@ def final_games(C, w):
 
 
 def capture_lineups(C):
-    """Save today's starters, and check the last scored week: if each day's starters' games add up exactly to
-    the official final scores, live "locked so far" scores can be trusted (lineups set after noon would not)."""
+    """Save today's live matchup scores and starters, then check the last officially scored week: if the last
+    live scores saved for that week equal the official final scores exactly, Sleeper's live numbers can be
+    trusted for "locked so far" posts. (This league locks one game per starter each week.)"""
     try:
         D = json.load(open(LINEUPS, encoding="utf-8"))
     except Exception:
@@ -188,19 +189,17 @@ def capture_lineups(C):
     season = str(C["league"].get("season"))
     if D.get("season") != season:
         D = {"season": season, "days": {}, "checked": {}}
-    D["days"][str(TODAY)] = {str(m["roster_id"]): [x for x in m.get("starters") or [] if x and x != "0"]
-                             for m in matchup_data(C["week"])}
+    D["days"][str(TODAY)] = {"week": C["week"], "points": {str(m["roster_id"]): m.get("points") or 0 for m in matchup_data(C["week"])},
+                             "starters": {str(m["roster_id"]): [x for x in m.get("starters") or [] if x and x != "0"]
+                                          for m in matchup_data(C["week"])}}
     D["days"] = dict(sorted(D["days"].items())[-28:])
-    w, fin = str(C["scored"]), week_final(C, C["scored"])
-    if fin and w not in D["checked"]:
-        logs = lines(C, list(C["own"]))
-        days = sorted({g["date"] for v in logs.values() for g in v.get("log") or [] if g["week"] == C["scored"]})
-        if days and all(d in D["days"] for d in days):
-            fp = {(p, g["date"]): g["fp"] for p, v in logs.items() for g in v.get("log") or []}
-            ok = all(abs(sum(fp.get((p, d), 0) for d in days for p in D["days"][d].get(str(rid), [])) - f["pts"]) < .01
-                     for rid, f in fin.items())
-            D["checked"][w] = ok
-            print(f"lineup check for week {w}: {'matches the official scores' if ok else 'does NOT match'}")
+    w, fin = C["scored"], week_final(C, C["scored"])
+    seen = [d for d in sorted(D["days"]) if D["days"][d].get("week") == w]
+    if fin and seen and str(w) not in D["checked"]:
+        last = D["days"][seen[-1]]["points"]
+        ok = all(abs(last.get(str(rid), -1) - f["pts"]) < .01 for rid, f in fin.items())
+        D["checked"][str(w)] = ok
+        print(f"live score check for week {w}: {'matches the official scores' if ok else 'does NOT match'}")
     C["lineups"] = D
 
 

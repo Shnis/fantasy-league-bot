@@ -33,7 +33,8 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Exact sources only: official standings (roster `settings`: wins, losses, ties, fpts, fpts_against) and player game logs (`game_log`, `lines`).
 - A week's final score is the change in a team's official points between ledger weeks (`week_final`); both sides of each game must agree or the week is not used. Records at the time come from the ledger. The ledger starts with week 8 of 2026, so week 9 is the first week with exact scores; weeks before that and 2025 have no exact weekly scores (2025 official season records, ties and champion are exact).
 - Player numbers ("pts since added", player of the day/week, single-game throwbacks) are a player's own game-log points, whether started or not, and captions are told not to claim he was started. A player is credited to a team only if `held_since` shows that team has had him without a break since then.
-- Live "locked so far" scores: `capture_lineups` saves the noon lineup each day and checks the finished week against the official scores. Build the live post only after `lineups.json` shows a week with `checked` true.
+- Scoring format: each starter (6 slots) counts ONE locked game per week (Sleeper's lock), so a player's weekly `players_points` is his locked game, not his week total.
+- Live "locked so far" scores: `capture_lineups` saves Sleeper's live matchup points each day and, once a week is officially scored, checks the last saved live points against the official finals. Build the live post only after `lineups.json` shows a week with `checked` true.
 
 ## Rules to keep
 - Never read or post Sleeper player nicknames; some contain slurs.
