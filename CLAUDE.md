@@ -38,11 +38,14 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Trade grade and power ranking takes must each make a different point.
 - Traded picks from drafts that already happened show who was taken with them (`pick_result`), in trade grades and flashbacks.
 
-## Status
-- The first real post (2026-12-20 standings) was generated successfully. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has not yet been confirmed on a live run.
-- Newer post types (final scores, player of the day, matchup spotlight, trade idea, logos, jersey colors) were tested only on mock league data.
-- The owner's Anthropic API key appeared in a screenshot; it should be revoked and replaced in Claude Console, with the `ANTHROPIC_API_KEY` secret updated.
+## Status (as of 2026-12-21)
+- All 13 post types render from live league data with auto-fit (nothing clips) and centered, balanced headlines. Real GitHub runs with Claude-written text succeeded for Monday final scores and for demo previews of trade grades, trade flashback, draft class and player spotlight (`posts/demo/`).
+- Posting is off: the repo variable `POST_ENABLED` is not `true` yet. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has never been confirmed on a live run.
+- The owner says they replaced the Anthropic API key that appeared in a screenshot; confirm the new key is saved as the `ANTHROPIC_API_KEY` secret.
+- To go live, the owner: checks the four secrets, adds the variable `POST_ENABLED` = `true`, then runs the workflow once or waits for noon Eastern. If the Instagram step fails, read that run's log.
+- Cloud sessions can't read Actions variables or secrets; they can trigger runs and read run logs with `gh api`. The "fantasy-league-bot" cloud environment allows api.sleeper.app and sleepercdn.com for local previews.
+- Known rough edge: captions can occasionally contradict the graphic (a draft class caption praised a pick the graphic listed under busts).
 - Not built yet: carousel posts (weekly recap), more layout variety, real NBA injury news for trade ideas.
 
 ## Testing
-Install `requests playwright pillow` and run `python -m playwright install chromium`. Replace `bot.sleeper` and `bot.claude` with functions returning mock data, set `bot.TODAY`, call `bot.make()`, and look at the images in `posts/`. Render and look at every layout you change before committing.
+Install `requests playwright pillow` and run `python -m playwright install chromium` (in Claude Code cloud sessions, launch the preinstalled browser with `executable_path="/opt/pw-browsers/chromium"` instead). Replace `bot.sleeper` and `bot.claude` with functions returning mock data, set `bot.TODAY`, call `bot.make()`, and look at the images in `posts/`. With Sleeper reachable, stub only `bot.claude` to preview real data; or run the workflow with the `demo` input for real captions. Don't leave `__pycache__/` in the repo. Render and look at every layout you change before committing.
