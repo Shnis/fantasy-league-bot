@@ -8,6 +8,8 @@ LEAGUE_ID = "1337328114803425280"
 SLEEPER = "https://api.sleeper.app/v1"
 MODEL = "claude-haiku-5-5"          # for sharper writing you can try "claude-sonnet-5-5"
 ET = ZoneInfo("America/New_York")
+# Show a different team name on Instagram without changing it in Sleeper, e.g. {"Old name": "New name"}
+DISPLAY_NAMES = {}
 TODAY = datetime.datetime.now(ET).date()
 JPG, META, DONE = (f"posts/{TODAY}.{x}" for x in ("jpg", "json", "posted"))
 USED = "posts/used.json"           # remembers which trades/weeks were already featured
@@ -31,7 +33,7 @@ def spec(kind, topic, rows, facts, key=None, ask=None, after=None):
 def load():
     base = f"/league/{LEAGUE_ID}"
     league = sleeper(base)
-    users = {u["user_id"]: (u.get("metadata") or {}).get("team_name") or u["display_name"]
+    users = {u["user_id"]: DISPLAY_NAMES.get(n := ((u.get("metadata") or {}).get("team_name") or u["display_name"]).strip(), n)
              for u in sleeper(base + "/users")}
     teams, own = {}, {}
     for r in sleeper(base + "/rosters"):   # player nicknames are deliberately never read
@@ -349,9 +351,11 @@ def write_post(s):
     post = claude(prompt)
     check = claude(
         "Is all of this safe to publish on a public Instagram page (no slurs, hate symbols or references, "
-        'sexual content or harassment)? Reply with only JSON: {"safe": true or false}\n'
+        'sexual content or harassment)? Reply with only JSON: {"safe": true or false, "reason": "short, naming the exact words if unsafe"}\n'
         + json.dumps([post, s["facts"]], ensure_ascii=False))
     if check.get("safe") is not True:
+        print("Safety check reason:", check.get("reason", "none given"))
+        print("Post type:", s["topic"], "| headline:", post.get("headline"))
         sys.exit("Skipped today: the safety check flagged the post.")
     if s["after"]:
         rows = s["after"](post.get("items") or [])
