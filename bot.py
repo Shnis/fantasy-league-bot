@@ -617,14 +617,22 @@ def final_scores(C, used):
 
 
 # ---------- Claude ----------
-def claude(prompt):
-    r = requests.post("https://api.anthropic.com/v1/messages", timeout=90, headers={
-        "x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
-        json={"model": MODEL, "max_tokens": 2500,
-              "messages": [{"role": "user", "content": prompt}]})
-    r.raise_for_status()
-    text = "".join(b.get("text", "") for b in r.json()["content"])
-    return json.loads(text[text.index("{"):text.rindex("}") + 1])
+def claude(prompt, tries=3):
+    """Ask Claude for a JSON object. Retries when the reply is not valid JSON, and says why."""
+    for n in range(1, tries + 1):
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=120, headers={
+            "x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
+            json={"model": MODEL, "max_tokens": 4000,
+                  "messages": [{"role": "user", "content": prompt}]})
+        r.raise_for_status()
+        out = r.json()
+        text = "".join(b.get("text", "") for b in out.get("content") or [] if b.get("type") == "text")
+        try:
+            return json.loads(text[text.index("{"):text.rindex("}") + 1])
+        except ValueError:
+            print(f"Claude reply {n} of {tries} was not valid JSON (stop reason: {out.get('stop_reason')}): "
+                  f"{text[:300]!r}")
+    raise RuntimeError("Claude did not return valid JSON")
 
 
 STYLES = ["a fired-up hype man", "a dry, deadpan analyst", "a dramatic TV broadcaster", "a stat nerd",
@@ -956,8 +964,8 @@ def demo(names):
             continue
         try:
             post = write_post(s)
-        except SystemExit as ex:
-            print(f"{n}: {ex}")
+        except (SystemExit, Exception) as ex:
+            print(f"{n}: skipped, {ex}")
             continue
         JPG = f"posts/demo/{n}.jpg"
         draw(s["kind"], s["topic"], s["rows"], post["headline"], C["league"].get("name", "Dynasty League"))
