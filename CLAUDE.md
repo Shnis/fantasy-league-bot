@@ -6,7 +6,7 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 - Sleeper league ID: `1337328114803425280` (NBA, dynasty, 10 teams). Sleeper's API is public and read-only.
 - `.github/workflows/daily.yml` runs `python bot.py make`, commits `posts/`, then runs `python bot.py post` only if the repo variable `POST_ENABLED` is `true`.
 - `make` writes `posts/<date>.jpg` and `posts/<date>.json` (headline, caption, and the post `type`/`variant`, which the feature rotation reads back). Images are served to Instagram from raw.githubusercontent.com, so this repo must stay public.
-- State in `posts/`: `used.json` (trades and weeks already covered), `snapshot.json` (yesterday's player points, used for daily locked-in scores), `<date>.posted`.
+- State in `posts/`: `used.json` (trades, weeks and moments already covered), `ledger.json` (official standings after each scored week; the only source of exact weekly scores), `lineups.json` (each day's starters, saved because Sleeper keeps no lineup history), `<date>.posted`.
 - Secrets (GitHub Actions; never put values in code, commits or chat): `ANTHROPIC_API_KEY`, `COMPOSIO_API_KEY`, `COMPOSIO_ACCOUNT_ID`, `COMPOSIO_USER_ID`. Model: `claude-haiku-5-5`.
 
 ## Demo previews
@@ -14,11 +14,11 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 
 ## Weekly schedule (`pick_post`)
 - Any day: trade grades for a trade completed in the last 48 hours come first.
-- Mon: last week's final scores, else standings
-- Tue: weekly awards, else power rankings
+- Mon: final scores of the newest officially scored week (from the ledger), else standings
+- Tue: final scores if Monday couldn't post them yet, else weekly awards, else power rankings
 - Wed: player of the day, else trade grades, else waiver wire
-- Thu: live matchup spotlight (head-to-head), else current scoreboard
-- Fri and Sat: a **feature** from the pool (`FEATURES`), else player of the day. `feature()` builds the three features that ran least recently (by the `type` saved in each day's json) and has Claude pick the best story, so posts keep changing. Pool: draft class report card (`draft_review`; the class featured least recently), trade flashback, hypothetical trade idea, rookie ladder, future pick bank, waiver wire wins, form guide (hot/cold vs season average), then and now (last season vs this one), throwback (photo-finish weeks, monster individual weeks, record scores, blowouts; each moment used once). The owner wants variety and creativity over a fixed format: add to the pool rather than pinning a day to one post.
+- Thu: live matchup spotlight and scoreboard are switched off until saved lineups match an official week exactly (see Scores), so Thursday is a feature day for now
+- Thu, Fri and Sat: a **feature** from the pool (`FEATURES`), else player of the day. `feature()` builds the three features that ran least recently (by the `type` saved in each day's json) and has Claude pick the best story, so posts keep changing. Pool: draft class report card (`draft_review`; the class featured least recently), trade flashback, hypothetical trade idea, rookie ladder, future pick bank, waiver wire wins, form guide (hot/cold vs season average), then and now (last season vs this one), throwback (photo-finish weeks, monster individual weeks, record scores, blowouts; each moment used once). The owner wants variety and creativity over a fixed format: add to the pool rather than pinning a day to one post.
 - Sun: power rankings, else player of the day
 
 ## Design
@@ -27,6 +27,13 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Team logos: each team's Sleeper team logo (`metadata.avatar`), never the owner's account picture; a monogram badge when there is none.
 - Player of the day: an illustrated jersey in the fantasy team's colors with a script word across the chest and the player's number. Jersey colors are read from the team logo with Pillow; `TEAM_STYLES` overrides them.
 - Settings at the top of `bot.py`: `DISPLAY_NAMES` (show a different team name on Instagram) and `TEAM_STYLES`.
+
+## Scores (accuracy is non-negotiable)
+- This league sets lineups daily with 6 starter slots, and a week's score is every game locked in by a starter that day. Sleeper's public `matchups` data does NOT keep that: its `points` add up whoever started on the last day, and `players_points` include bench games. Records rebuilt from it matched the official standings for none of the 10 teams in either season. Use `matchup_data` only for who played whom and today's starters.
+- Exact sources only: official standings (roster `settings`: wins, losses, ties, fpts, fpts_against) and player game logs (`game_log`, `lines`).
+- A week's final score is the change in a team's official points between ledger weeks (`week_final`); both sides of each game must agree or the week is not used. Records at the time come from the ledger. The ledger starts with week 8 of 2026, so week 9 is the first week with exact scores; weeks before that and 2025 have no exact weekly scores (2025 official season records, ties and champion are exact).
+- Player numbers ("pts since added", player of the day/week, single-game throwbacks) are a player's own game-log points, whether started or not, and captions are told not to claim he was started. A player is credited to a team only if `held_since` shows that team has had him without a break since then.
+- Live "locked so far" scores: `capture_lineups` saves the noon lineup each day and checks the finished week against the official scores. Build the live post only after `lineups.json` shows a week with `checked` true.
 
 ## Rules to keep
 - Never read or post Sleeper player nicknames; some contain slurs.
@@ -38,9 +45,10 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Traded picks from drafts that already happened show who was taken with them (`pick_result`), in trade grades and flashbacks.
 - Judge players on fantasy points per game from their game logs (`lines()`), not season totals, so injured players aren't made to look bad. Sleeper's bulk season totals (`season_stats`) lag for some players; use them only for the league-wide games count. Players need `min_games()` (a third of the season, at least 5) to be ranked, and hits, hidden gems and rookie ladder entries must also be steady (55% of games above the class's typical game), so one big night never makes a gem. Too few games shows as "Too soon to judge", never a bust. Injury status (`injury()`) shows as a tag. Draft cards show the team that drafted each player, with "→ now <team>" (or free agent) when he has moved; other player posts use the current team.
 - Past seasons always use each owner's current team name and logo, never old team names (some old ones are offensive). `CENSORED` is only a backstop for an owner who has left.
-- Throwback blowouts skip games where a team scored under half the weekly average (an unset lineup is not a story).
+- Throwback blowouts skip games where a team scored under half the weekly average (an unset lineup is not a story). Throwback labels state the true season rank ("2nd-best score this season"), never "best" unless it is.
 
 ## Status (as of 2026-12-21)
+- 2026-12-21: feature pool, injury-aware per-game draft cards, league history posts and exact scoring (ledger) merged to main. Earlier week scores from Sleeper's matchups were wrong; today's original Monday post used them and was replaced by the noon run.
 - All 13 post types render from live league data with auto-fit (nothing clips) and centered, balanced headlines. Real GitHub runs with Claude-written text succeeded for Monday final scores and for demo previews of trade grades, trade flashback, draft class and player spotlight (`posts/demo/`).
 - Posting is off: the repo variable `POST_ENABLED` is not `true` yet. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has never been confirmed on a live run.
 - The owner says they replaced the Anthropic API key that appeared in a screenshot; confirm the new key is saved as the `ANTHROPIC_API_KEY` secret.
