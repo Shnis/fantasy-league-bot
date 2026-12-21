@@ -1,0 +1,39 @@
+name: daily-post
+on:
+  schedule:
+    - cron: "0 12 * * *"
+      timezone: "America/New_York"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily-post
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      COMPOSIO_API_KEY: ${{ secrets.COMPOSIO_API_KEY }}
+      COMPOSIO_ACCOUNT_ID: ${{ secrets.COMPOSIO_ACCOUNT_ID }}
+      COMPOSIO_USER_ID: ${{ secrets.COMPOSIO_USER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests "pillow>=10.1,<13"
+      - run: python bot.py make
+      - name: Save the image
+        run: |
+          git config user.name "league-bot"
+          git config user.email "league-bot@users.noreply.github.com"
+          mkdir -p posts
+          git add posts
+          git diff --cached --quiet || (git commit -m "Daily post" && git push)
+          echo "IMAGE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Post to Instagram
+        if: vars.POST_ENABLED == 'true'
+        run: python bot.py post
+      - name: Record that it posted
+        run: |
+          git add posts
+          git diff --cached --quiet || (git commit -m "Mark posted" && git push)
