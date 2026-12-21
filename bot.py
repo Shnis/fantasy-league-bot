@@ -9,7 +9,7 @@ SLEEPER = "https://api.sleeper.app/v1"
 MODEL = "claude-haiku-5-5"          # for sharper writing you can try "claude-sonnet-5-5"
 ET = ZoneInfo("America/New_York")
 # Show a different team name on Instagram without changing it in Sleeper, e.g. {"Old name": "New name"}
-DISPLAY_NAMES = {"The Goypire": "The Empire", "The Gimlets"}
+DISPLAY_NAMES = {"The Goypire": "The Empire", "The Gimpy Gimlets": "The Gimlets"}
 TODAY = datetime.datetime.now(ET).date()
 JPG, META, DONE = (f"posts/{TODAY}.{x}" for x in ("jpg", "json", "posted"))
 USED = "posts/used.json"           # remembers which trades/weeks were already featured
