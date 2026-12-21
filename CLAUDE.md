@@ -5,7 +5,7 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 ## How it runs
 - Sleeper league ID: `1337328114803425280` (NBA, dynasty, 10 teams). Sleeper's API is public and read-only.
 - `.github/workflows/daily.yml` runs `python bot.py make`, commits `posts/`, then runs `python bot.py post` only if the repo variable `POST_ENABLED` is `true`.
-- `make` writes `posts/<date>.jpg` and `posts/<date>.json` (headline and caption). Images are served to Instagram from raw.githubusercontent.com, so this repo must stay public.
+- `make` writes `posts/<date>.jpg` and `posts/<date>.json` (headline, caption, and the post `type`/`variant`, which the feature rotation reads back). Images are served to Instagram from raw.githubusercontent.com, so this repo must stay public.
 - State in `posts/`: `used.json` (trades and weeks already covered), `snapshot.json` (yesterday's player points, used for daily locked-in scores), `<date>.posted`.
 - Secrets (GitHub Actions; never put values in code, commits or chat): `ANTHROPIC_API_KEY`, `COMPOSIO_API_KEY`, `COMPOSIO_ACCOUNT_ID`, `COMPOSIO_USER_ID`. Model: `claude-haiku-5-5`.
 
@@ -18,8 +18,7 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 - Tue: weekly awards, else power rankings
 - Wed: player of the day, else trade grades, else waiver wire
 - Thu: live matchup spotlight (head-to-head), else current scoreboard
-- Fri: draft class report card (hits, hidden gems, busts so far; classes rotate weekly between the startup and rookie drafts), else trade flashback, else player of the day
-- Sat: hypothetical trade idea (from roster position holes), else trade flashback, else player of the day
+- Fri and Sat: a **feature** from the pool (`FEATURES`), else player of the day. `feature()` builds the three features that ran least recently (by the `type` saved in each day's json) and has Claude pick the best story, so posts keep changing. Pool: draft class report card (`draft_review`; the class featured least recently), trade flashback, hypothetical trade idea, rookie ladder, future pick bank, waiver wire wins, form guide (hot/cold vs season average), then and now (last season vs this one), throwback (photo-finish weeks, monster individual weeks, record scores, blowouts; each moment used once). The owner wants variety and creativity over a fixed format: add to the pool rather than pinning a day to one post.
 - Sun: power rankings, else player of the day
 
 ## Design
@@ -37,6 +36,9 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Headlines must not repeat the post-type label, and must be about the graphic's main feature (`lead` in the spec).
 - Trade grade and power ranking takes must each make a different point.
 - Traded picks from drafts that already happened show who was taken with them (`pick_result`), in trade grades and flashbacks.
+- Judge players on fantasy points per game from their game logs (`lines()`), not season totals, so injured players aren't made to look bad. Sleeper's bulk season totals (`season_stats`) lag for some players; use them only for the league-wide games count. Players need `min_games()` (a third of the season, at least 5) to be ranked, and hits, hidden gems and rookie ladder entries must also be steady (55% of games above the class's typical game), so one big night never makes a gem. Too few games shows as "Too soon to judge", never a bust. Injury status (`injury()`) shows as a tag.
+- Past seasons always use each owner's current team name and logo, never old team names (some old ones are offensive). `CENSORED` is only a backstop for an owner who has left.
+- Throwback blowouts skip games where a team scored under half the weekly average (an unset lineup is not a story).
 
 ## Status (as of 2026-12-21)
 - All 13 post types render from live league data with auto-fit (nothing clips) and centered, balanced headlines. Real GitHub runs with Claude-written text succeeded for Monday final scores and for demo previews of trade grades, trade flashback, draft class and player spotlight (`posts/demo/`).
@@ -45,7 +47,8 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - To go live, the owner: checks the four secrets, adds the variable `POST_ENABLED` = `true`, then runs the workflow once or waits for noon Eastern. If the Instagram step fails, read that run's log.
 - Cloud sessions can't read Actions variables or secrets; they can trigger runs and read run logs with `gh api`. The "fantasy-league-bot" cloud environment allows api.sleeper.app and sleepercdn.com for local previews.
 - Known rough edge: captions can occasionally contradict the graphic (a draft class caption praised a pick the graphic listed under busts).
-- Not built yet: carousel posts (weekly recap), more layout variety, real NBA injury news for trade ideas.
+- Not built yet: carousel posts (weekly recap), more layout variety. The owner said real NBA injury news isn't needed; Sleeper's injury status is enough. There are no real rivalries in the league, so no rivalry posts.
+- League history: Sleeper links this season (2026) to one earlier season (2025, champion now named Odysseus’ Men).
 
 ## Testing
 Install `requests playwright pillow` and run `python -m playwright install chromium` (in Claude Code cloud sessions, launch the preinstalled browser with `executable_path="/opt/pw-browsers/chromium"` instead). Replace `bot.sleeper` and `bot.claude` with functions returning mock data, set `bot.TODAY`, call `bot.make()`, and look at the images in `posts/`. With Sleeper reachable, stub only `bot.claude` to preview real data; or run the workflow with the `demo` input for real captions. Don't leave `__pycache__/` in the repo. Render and look at every layout you change before committing.
