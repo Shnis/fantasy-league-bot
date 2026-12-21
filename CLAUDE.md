@@ -53,9 +53,9 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 ## Status (as of 2026-12-21)
 - 2026-12-21: feature pool, injury-aware per-game draft cards, league history posts and exact scoring (ledger) merged to main. Earlier week scores from Sleeper's v1 matchups were wrong (today's 1am Monday post had Coop Flagg beating Tank Commanders; it was really 148.0-143.5 Tank); every score now comes from verified matchup legs.
 - All 13 post types render from live league data with auto-fit (nothing clips) and centered, balanced headlines. Real GitHub runs with Claude-written text succeeded for Monday final scores and for demo previews of trade grades, trade flashback, draft class and player spotlight (`posts/demo/`).
-- Posting is off: the repo variable `POST_ENABLED` is not `true` yet. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has never been confirmed on a live run.
+- Posting is LIVE since 2026-12-21: `POST_ENABLED` is `true` and the first Instagram post (standings) went out through Composio. The Composio API key needs "Tool execution" write permission (a key without it gets 403; a wrong key gets 401). Posting failures now print Composio's own error.
+- A run that builds a post but doesn't publish it no longer uses up its story: the next run that day frees the key saved in `<date>.json`.
 - The owner says they replaced the Anthropic API key that appeared in a screenshot; confirm the new key is saved as the `ANTHROPIC_API_KEY` secret.
-- To go live, the owner: checks the four secrets, adds the variable `POST_ENABLED` = `true`, then runs the workflow once or waits for noon Eastern. If the Instagram step fails, read that run's log.
 - Cloud sessions can't read Actions variables or secrets; they can trigger runs and read run logs with `gh api`. The "fantasy-league-bot" cloud environment allows api.sleeper.app and sleepercdn.com for local previews.
 - Known rough edge: captions can occasionally contradict the graphic (a draft class caption praised a pick the graphic listed under busts).
 - Not built yet: carousel posts (weekly recap), more layout variety. The owner said real NBA injury news isn't needed; Sleeper's injury status is enough. There are no real rivalries in the league, so no rivalry posts.

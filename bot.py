@@ -1583,6 +1583,12 @@ def make():
         print("League is not in season, so there is no post.")
         return
     used = set(json.load(open(USED))) if os.path.exists(USED) else set()
+    try:                             # an earlier run today that never posted must not use up its story
+        earlier = json.load(open(META, encoding="utf-8")).get("key") if os.path.exists(META) else None
+    except Exception:
+        earlier = None
+    if earlier:
+        used.discard(earlier)
     ledger(C)
     json.dump(C["ledger_all"], open(LEDGER, "w"), indent=0)      # saved first: it is the score record
     try:
@@ -1593,7 +1599,7 @@ def make():
     s = pick_post(C, used)
     post = write_post(s)
     draw(s["kind"], s["topic"], s["rows"], post["headline"], C["league"].get("name", "Dynasty League"))
-    post.update(type=s.get("type"), variant=s.get("variant"))
+    post.update(type=s.get("type"), variant=s.get("variant"), key=s.get("key"))
     with open(META, "w", encoding="utf-8") as f:
         json.dump(post, f, ensure_ascii=False)
     if s["key"]:
