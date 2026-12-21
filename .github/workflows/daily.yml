@@ -4,6 +4,11 @@ on:
     - cron: "0 12 * * *"
       timezone: "America/New_York"
   workflow_dispatch:
+    inputs:
+      demo:
+        description: "Preview only, never posts: post types to render into posts/demo, e.g. trade_grades,draft_review. Leave empty for the normal daily post."
+        required: false
+        default: ""
 permissions:
   contents: write
 concurrency: daily-post
@@ -22,7 +27,14 @@ jobs:
           python-version: "3.12"
       - run: pip install requests playwright pillow
       - run: python -m playwright install --with-deps chromium
-      - run: python bot.py make
+      - name: Build today's post
+        if: ${{ !inputs.demo }}
+        run: python bot.py make
+      - name: Build demo previews
+        if: ${{ inputs.demo }}
+        env:
+          DEMO: ${{ inputs.demo }}
+        run: python bot.py demo "$DEMO"
       - name: Save the image
         run: |
           git config user.name "league-bot"
@@ -32,7 +44,7 @@ jobs:
           git diff --cached --quiet || (git commit -m "Daily post" && git push)
           echo "IMAGE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Post to Instagram
-        if: vars.POST_ENABLED == 'true'
+        if: ${{ vars.POST_ENABLED == 'true' && !inputs.demo }}
         run: python bot.py post
       - name: Record that it posted
         run: |

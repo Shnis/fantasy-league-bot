@@ -9,18 +9,21 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 - State in `posts/`: `used.json` (trades and weeks already covered), `snapshot.json` (yesterday's player points, used for daily locked-in scores), `<date>.posted`.
 - Secrets (GitHub Actions; never put values in code, commits or chat): `ANTHROPIC_API_KEY`, `COMPOSIO_API_KEY`, `COMPOSIO_ACCOUNT_ID`, `COMPOSIO_USER_ID`. Model: `claude-haiku-5-5`.
 
+## Demo previews
+- Actions → daily-post → Run workflow with `demo` set to post types (e.g. `trade_grades,draft_review`) renders them with real headlines and captions into `posts/demo/`. A demo run never posts and never touches the daily post, `used.json` or the snapshot. Locally: `python bot.py demo <types>`.
+
 ## Weekly schedule (`pick_post`)
 - Any day: trade grades for a trade completed in the last 48 hours come first.
 - Mon: last week's final scores, else standings
 - Tue: weekly awards, else power rankings
 - Wed: player of the day, else trade grades, else waiver wire
 - Thu: live matchup spotlight (head-to-head), else current scoreboard
-- Fri: draft review, else trade flashback, else player of the day
+- Fri: draft class report card (hits, hidden gems, busts so far; classes rotate weekly between the startup and rookie drafts), else trade flashback, else player of the day
 - Sat: hypothetical trade idea (from roster position holes), else trade flashback, else player of the day
 - Sun: power rankings, else player of the day
 
 ## Design
-Purple and black court theme: a solid purple "painted lane" header holds the headline (Archivo Black, centered with balanced line breaks); jersey-style numerals in Anton; DM Sans text; faint court line art that rotates daily; box-score rules rather than rounded cards; the post type is a sentence-case tab centered on the lane edge. Layout kinds in `render_html`: `list`, `games`, `cards`, `grades`, `h2h`, `swap`, `player`.
+Purple and black court theme: a solid purple "painted lane" header holds the headline (Archivo Black, centered with balanced line breaks); jersey-style numerals in Anton; DM Sans text; faint court line art that rotates daily; box-score rules rather than rounded cards; the post type is a sentence-case tab centered on the lane edge. Layout kinds in `render_html`: `list`, `games`, `cards`, `grades`, `h2h`, `swap`, `player`, `draft`.
 - Auto-fit: after fonts load, `FIT_JS` sizes the body under the header, then shrinks the headline and finally scales the body so nothing clips. Cards text wraps rather than running off the edge.
 - Team logos: each team's Sleeper team logo (`metadata.avatar`), never the owner's account picture; a monogram badge when there is none.
 - Player of the day: an illustrated jersey in the fantasy team's colors with a script word across the chest and the player's number. Jersey colors are read from the team logo with Pillow; `TEAM_STYLES` overrides them.
@@ -31,7 +34,9 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 - Keep the Claude safety check strict. A flagged post is skipped and its reason printed. "The Goypire" and "The Gimpy Gimlets" were flagged, so they are renamed in `DISPLAY_NAMES`.
 - Hypothetical trade ideas must be labeled hypothetical, never presented as rumors.
 - No real player photos or likenesses in graphics; player posts use the illustrated jersey.
-- Headlines must not repeat the post-type label.
+- Headlines must not repeat the post-type label, and must be about the graphic's main feature (`lead` in the spec).
+- Trade grade and power ranking takes must each make a different point.
+- Traded picks from drafts that already happened show who was taken with them (`pick_result`), in trade grades and flashbacks.
 
 ## Status
 - The first real post (2026-12-20 standings) was generated successfully. Instagram publishing through Composio (`INSTAGRAM_POST_IG_USER_MEDIA`, then `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`) has not yet been confirmed on a live run.
