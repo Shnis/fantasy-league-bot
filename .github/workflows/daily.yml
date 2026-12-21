@@ -20,7 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests "pillow>=10.1,<13"
+      - run: pip install requests playwright
+      - run: python -m playwright install --with-deps chromium
       - run: python bot.py make
       - name: Save the image
         run: |
