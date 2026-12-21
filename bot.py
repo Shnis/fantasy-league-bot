@@ -264,14 +264,14 @@ def past_trade_impact(C, used):
         return None
     _, t, names, season, key = best
     sides = trade_sides(t, names)
-    cards = [{"tag": f"THE TRADE · {when(t['status_updated']).upper()}",
+    cards = [{"tag": f"The trade · {when(t['status_updated'])}",
               "lines": [f"{k} got {', '.join(v)}" for k, v in sides.items()][:3]}]
     now_lines = []
     for pid in t.get("adds") or {}:
         rid = C["own"].get(pid)
         where = C["teams"][rid]["name"] if rid else "no longer on a roster"
         now_lines.append(f"{plabel(pid)}: {where}, {pts.get(pid, 0):,.0f} pts this season")
-    cards.append({"tag": "WHERE THEY ARE NOW", "lines": now_lines[:4]})
+    cards.append({"tag": "Where they are now", "lines": now_lines[:4]})
     facts = [f"A trade from the {season} season, {when(t['status_updated'])}."] + [
         f"{c['tag']}: " + "; ".join(c["lines"]) for c in cards]
     return spec("cards", "TRADE FLASHBACK", cards, facts, key=key)
@@ -411,7 +411,7 @@ def matchup_spotlight(C, used):
     for m in sorted(g, key=lambda m: m.get("points") or 0, reverse=True):
         pp = m.get("players_points") or {}
         starters = [x for x in (m.get("starters") or []) if x and x != "0"] or list(pp)
-        top = sorted(starters, key=lambda x: pp.get(x) or 0, reverse=True)[:4]
+        top = sorted(starters, key=lambda x: pp.get(x) or 0, reverse=True)[:5]
         rows.append({"name": C["teams"][m["roster_id"]]["name"], "pts": m.get("points") or 0,
                      "top": [(plabel(x), pp.get(x) or 0) for x in top]})
     facts = [f"Week {C['week']} is still being played; these are live scores as of today."] + [
@@ -623,7 +623,11 @@ h1{font-family:'Archivo Black','Arial Black',Impact,sans-serif;font-weight:400;c
  letter-spacing:-.025em;margin-top:34px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .tab{position:absolute;left:64px;bottom:-34px;background:var(--ink);border:4px solid var(--chalk);
  padding:10px 24px 11px;font-weight:800;font-size:28px;color:#fff;line-height:1}
-.body{position:relative;z-index:2;display:flex;flex-direction:column;padding:64px 64px 40px;height:calc(1350px - var(--lane-h,420px))}
+.body{position:relative;z-index:2;display:flex;flex-direction:column;padding:64px 64px 40px;height:930px}
+.fit{flex:1;min-height:0;display:flex;flex-direction:column}
+.fit>.duo{margin:auto 0}
+body.roomy .log{max-height:300px}body.roomy .log .txt p{font-size:33px}body.roomy .log .lab{font-size:30px}
+body.roomy .grade{max-height:340px}body.roomy .take{font-size:34px}body.roomy .gets{font-size:26px}
 .row{flex:1;max-height:100px;display:grid;grid-template-columns:96px 58px 1fr auto 170px;align-items:center;column-gap:18px;
  border-bottom:2px solid var(--rule)}
 .rank{font-family:'Anton',Impact,sans-serif;font-size:66px;line-height:1;color:transparent;-webkit-text-stroke:2px var(--chalk);
@@ -643,7 +647,8 @@ h1{font-family:'Archivo Black','Arial Black',Impact,sans-serif;font-weight:400;c
 .log{flex:1;max-height:230px;display:grid;grid-template-columns:270px 1fr;column-gap:28px;align-items:center;
  border-bottom:2px solid var(--rule);padding:6px 0}
 .log .lab{font-weight:800;font-size:27px;line-height:1.15;color:#b79cff}
-.log .txt p{font-weight:700;font-size:31px;line-height:1.28;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log .txt{min-width:0}
+.log .txt p{font-weight:700;font-size:31px;line-height:1.25;padding:3px 0}
 .grade{flex:1;max-height:270px;display:grid;grid-template-columns:176px 1fr;column-gap:30px;align-items:center;
  border-bottom:2px solid var(--rule);padding:8px 0}
 .letter{width:176px;height:176px;display:flex;align-items:center;justify-content:center;background:var(--lane);
@@ -688,6 +693,19 @@ body.dense .rank{font-size:54px}body.dense .name{font-size:31px}body.dense .sub{
 body.dense .big{font-size:46px}body.dense .small{font-size:21px}
 body.dense .log{max-height:150px}body.dense .log .txt p{font-size:27px}body.dense .log .lab{font-size:24px}
 """
+
+# Runs after the web fonts load: size the body to the space under the header, then, if anything
+# still does not fit, step the headline down and finally scale the body content until it all fits.
+FIT_JS = """function fit(){
+ const lane=document.getElementById('lane'), body=document.getElementById('body'),
+  f=document.getElementById('fit'), h=document.querySelector('h1');
+ const size=()=>{body.style.height=(1350-lane.offsetHeight)+'px'};
+ const over=()=>f.scrollHeight>f.clientHeight+3||[...f.children].some(c=>c.scrollHeight>c.clientHeight+3);
+ size(); let px=parseFloat(h.style.fontSize);
+ while(over()&&px>76){px-=6;h.style.fontSize=px+'px';size();}
+ let z=1; while(over()&&z>0.7){z-=0.03;f.style.zoom=z;}
+ return {headline:px,zoom:Math.round(z*100)/100};
+}"""
 
 COURTS = [
     # half court: key, free-throw circle, three-point line
@@ -749,15 +767,16 @@ def render_html(kind, topic, rows, headline, league_name):
         body = "".join(
             f'<div class="log"><div class="lab">{e(c["tag"].capitalize() if c["tag"].isupper() else c["tag"])}</div><div class="txt">'
             + "".join(f"<p>{e(x)}</p>" for x in c["lines"]) + "</div></div>" for c in rows)
-    cls = " ".join(x for x in ("dense" if dense else "",) if x)
+    roomy = (kind == "cards" and len(rows) <= 3) or (kind == "grades" and len(rows) <= 2)
+    cls = " ".join(x for x in ("dense" if dense else "", "roomy" if roomy else "") if x)
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=DM+Sans:wght@600;700;800&family=Yellowtail&family=Kaushan+Script&display=swap" rel="stylesheet">
 <style>{CSS}</style></head><body class="{cls}">
 {COURTS[TODAY.toordinal() % len(COURTS)]}
 <div class="lane" id="lane"><div class="meta"><span>{e(league_name)}</span><span>{TODAY:%a, %b %-d}</span></div>
 <h1 style="font-size:{size}px">{e(headline)}</h1><div class="tab">{e(topic.capitalize())}</div></div>
-<div class="body" id="body">{body}</div>
-<script>document.getElementById('body').style.height=(1350-document.getElementById('lane').offsetHeight)+'px'</script>
+<div class="body" id="body"><div class="fit" id="fit">{body}</div></div>
+<script>{FIT_JS}</script>
 </body></html>"""
 
 
@@ -772,6 +791,7 @@ def draw(kind, topic, rows, headline, league_name):
             page.evaluate("document.fonts.ready.then(() => true)")
         except Exception:
             pass
+        print("fit:", page.evaluate("fit()"))
         page.screenshot(path=JPG, type="jpeg", quality=92)
         browser.close()
 
