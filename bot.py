@@ -1633,12 +1633,18 @@ def demo(names):
 
 # ---------- Instagram via Composio ----------
 def composio(tool, arguments):
+    missing = [k for k in ("COMPOSIO_API_KEY", "COMPOSIO_ACCOUNT_ID", "COMPOSIO_USER_ID") if not os.environ.get(k, "").strip()]
+    if missing:
+        sys.exit(f"Not posted: these GitHub secrets are missing or empty: {', '.join(missing)}")
     r = requests.post(f"https://backend.composio.dev/api/v3.1/tools/execute/{tool}", timeout=120,
                       headers={"x-api-key": os.environ["COMPOSIO_API_KEY"]},
                       json={"connected_account_id": os.environ["COMPOSIO_ACCOUNT_ID"],
                             "user_id": os.environ["COMPOSIO_USER_ID"],
                             "version": "latest", "arguments": arguments})
-    r.raise_for_status()
+    if not r.ok:                     # say why (never prints the key itself)
+        hint = {401: " The COMPOSIO_API_KEY secret was rejected: copy a current API key from Composio's dashboard."
+                }.get(r.status_code, "")
+        sys.exit(f"Not posted: Composio {tool} returned {r.status_code}: {r.text[:300]}{hint}")
     out = r.json()
     if not out.get("successful"):
         raise RuntimeError(f"{tool} failed: {out.get('error')}")
