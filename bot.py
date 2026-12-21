@@ -620,8 +620,9 @@ body{width:1080px;height:1350px;overflow:hidden;position:relative;background:var
 .lane{position:relative;z-index:2;background:var(--lane);padding:50px 64px 70px;border-bottom:8px solid var(--chalk)}
 .meta{display:flex;justify-content:space-between;font-weight:700;font-size:25px;color:var(--chalk)}
 h1{font-family:'Archivo Black','Arial Black',Impact,sans-serif;font-weight:400;color:#fff;line-height:.98;
- letter-spacing:-.025em;margin-top:34px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
-.tab{position:absolute;left:64px;bottom:-34px;background:var(--ink);border:4px solid var(--chalk);
+ letter-spacing:-.025em;margin-top:34px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+ text-align:center;text-wrap:balance}
+.tab{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;bottom:-34px;background:var(--ink);border:4px solid var(--chalk);
  padding:10px 24px 11px;font-weight:800;font-size:28px;color:#fff;line-height:1}
 .body{position:relative;z-index:2;display:flex;flex-direction:column;padding:64px 64px 40px;height:930px}
 .fit{flex:1;min-height:0;display:flex;flex-direction:column}

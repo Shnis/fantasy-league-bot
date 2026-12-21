@@ -20,7 +20,7 @@ A bot that runs once a day on GitHub Actions at noon Eastern. It reads a Sleeper
 - Sun: power rankings, else player of the day
 
 ## Design
-Purple and black court theme: a solid purple "painted lane" header holds the headline (Archivo Black); jersey-style numerals in Anton; DM Sans text; faint court line art that rotates daily; box-score rules rather than rounded cards; the post type is a sentence-case tab on the lane edge. Layout kinds in `render_html`: `list`, `games`, `cards`, `grades`, `h2h`, `swap`, `player`.
+Purple and black court theme: a solid purple "painted lane" header holds the headline (Archivo Black, centered with balanced line breaks); jersey-style numerals in Anton; DM Sans text; faint court line art that rotates daily; box-score rules rather than rounded cards; the post type is a sentence-case tab centered on the lane edge. Layout kinds in `render_html`: `list`, `games`, `cards`, `grades`, `h2h`, `swap`, `player`.
 - Auto-fit: after fonts load, `FIT_JS` sizes the body under the header, then shrinks the headline and finally scales the body so nothing clips. Cards text wraps rather than running off the edge.
 - Team logos: each team's Sleeper team logo (`metadata.avatar`), never the owner's account picture; a monogram badge when there is none.
 - Player of the day: an illustrated jersey in the fantasy team's colors with a script word across the chest and the player's number. Jersey colors are read from the team logo with Pillow; `TEAM_STYLES` overrides them.
