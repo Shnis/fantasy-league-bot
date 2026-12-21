@@ -487,8 +487,11 @@ def draft_review(C, used):
 
     def row(p, judged=True):
         pid = p["player_id"]
-        return {"no": p["pick_no"], "rnd": p.get("round"), "name": plabel(pid),
-                "team": names.get(p.get("roster_id"), "a team"), "avg": avg(p), "gp": gp(p), "inj": injury(pid),
+        team = names.get(p.get("roster_id"), "a team")                  # the team that drafted him
+        rid = C["own"].get(pid)
+        now = C["teams"][rid]["name"] if rid else "free agent"          # where he is today
+        return {"no": p["pick_no"], "rnd": p.get("round"), "name": plabel(pid), "team": team,
+                "now": None if now == team else now, "avg": avg(p), "gp": gp(p), "inj": injury(pid),
                 "rank": f"#{prank[pid]} of {q}" if judged else "too few games"}
     groups = [("Hits", hits), ("Hidden gems", gems), ("Busts so far", busts)]
     rows = [{"tag": t, "items": [row(p) for p in ps]} for t, ps in groups if ps]
@@ -496,13 +499,17 @@ def draft_review(C, used):
         return None
     if sidelined:
         rows.append({"tag": "Too soon to judge", "items": [row(p, False) for p in sidelined]})
-    facts = [f"The {season} {kind}: {n} picks. Judged on fantasy points per game this season, among the {q} "
+    facts = ["The graphic shows the team that drafted each player, with an arrow to his current team if he has moved.",
+             f"The {season} {kind}: {n} picks. Judged on fantasy points per game this season, among the {q} "
              f"drafted players with at least {mg} games. Hits and hidden gems also had at least 55% of their "
              f"games above {bar:,.1f} points, so they are consistent, not one big night.",
              "Injured players are judged on the games they played. Do not call an injured player a bust, "
              "and do not mock people."]
     facts += [f"{g['tag']}: " + "; ".join(
-        f"pick {r['no']} (round {r['rnd']}) {r['name']} by {r['team']}, {r['avg']:,.1f} per game in {r['gp']} games"
+        f"pick {r['no']} (round {r['rnd']}) {r['name']}, drafted by {r['team']}"
+        + (" and still with them" if not r["now"] else ", now a free agent" if r["now"] == "free agent"
+           else f", now on {r['now']}")
+        + f", {r['avg']:,.1f} per game in {r['gp']} games"
         + (f", {r['rank']}" if g["tag"] != "Too soon to judge" else ", not enough games to judge")
         + (f", currently {r['inj']}" if r["inj"] else "") for r in g["items"]) for g in rows]
     return spec("draft", f"{season} {kind} class", rows, facts, lead=f"the {season} {kind} class",
@@ -1186,11 +1193,14 @@ body.roomy .grade{max-height:340px}body.roomy .take{font-size:34px}body.roomy .g
 .also{margin-top:34px}
 .also .perf{font-size:26px}
 .dsec{flex:none;font-weight:800;font-size:25px;color:#b79cff;padding:12px 0 6px;border-bottom:3px solid var(--chalk)}
-.drow{flex:1;min-height:76px;max-height:92px;display:grid;grid-template-columns:118px 1fr auto;column-gap:20px;align-items:center;
+.drow{flex:1;min-height:84px;max-height:112px;display:grid;grid-template-columns:118px 1fr auto;column-gap:20px;align-items:center;
  border-bottom:2px solid var(--rule)}
 .pk{font-family:'Anton',Impact,sans-serif;font-size:44px;line-height:1;font-variant-numeric:tabular-nums}
 .pk small{display:block;font-family:'DM Sans',sans-serif;font-weight:700;font-size:17px;color:var(--dim);margin-top:2px}
 .dn{min-width:0}.dn .name{font-size:30px}.dn .sub{display:flex;align-items:center;gap:10px;font-size:21px}
+.pl{display:flex;align-items:center;gap:14px;min-width:0}.pl .name{min-width:0}
+.mv{flex:none;color:#c9b3ff;font-weight:800}
+.dn .sub span:not(.inj):not(.mv){min-width:0;overflow:hidden;text-overflow:ellipsis}
 .inj{flex:none;border:2px solid #ff8a8a;color:#ffb3b3;font-weight:800;font-size:17px;padding:1px 8px;text-transform:uppercase;letter-spacing:.03em}
 .dr{text-align:right}.dr .big{font-size:46px}.dr .small{font-size:20px}
 .logo{position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;flex:none;
@@ -1271,10 +1281,15 @@ def render_html(kind, topic, rows, headline, league_name):
         body = "".join(
             f'<div class="dsec">{e(g["tag"])}</div>' + "".join(
                 f'<div class="drow"><div class="pk">#{r["no"]}<small>Round {r["rnd"]}</small></div>'
-                f'<div class="dn"><div class="name">{e(r["name"])}</div><div class="sub">{logo_html(r["team"], 28)}'
-                f'<span>{e(r["team"])} · {r["gp"]} gp</span>'
-                + (f'<span class="inj">{e(r["inj"])}</span>' if r.get("inj") else "") + '</div></div>'
-                f'<div class="dr"><div class="big">{r["avg"]:,.1f}</div><div class="small">per game · {e(r["rank"])}</div></div></div>'
+                f'<div class="dn"><div class="pl"><div class="name">{e(r["name"])}</div>'
+                + (f'<span class="inj">{e(r["inj"])}</span>' if r.get("inj") else "")
+                + f'</div><div class="sub">{logo_html(r["team"], 28)}'
+                f'<span>{e(r["team"])}</span>'
+                + ((f'<span class="mv">→ now</span>' + (logo_html(r["now"], 28) if r["now"] != "free agent" else "")
+                    + f'<span>{e(r["now"])}</span>') if r.get("now") else "")
+                + '</div></div>'
+                f'<div class="dr"><div class="big">{r["avg"]:,.1f}</div>'
+                f'<div class="small">per game · {r["gp"]} gp</div><div class="small">{e(r["rank"])}</div></div></div>'
                 for r in g["items"]) for g in rows)
     elif kind == "grades":
         body = "".join(
