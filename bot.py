@@ -1671,6 +1671,11 @@ def post():
         return
     with open(META, encoding="utf-8") as f:
         caption = json.load(f)["caption"]
+    noon = datetime.datetime.combine(TODAY, datetime.time(12, 0), ET)
+    wait = (noon - datetime.datetime.now(ET)).total_seconds()
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and 0 < wait < 3 * 3600:
+        print(f"Built early; waiting {wait / 60:.0f} minutes to post at noon Eastern.")
+        time.sleep(wait)             # scheduled runs start before noon because GitHub often starts them late
     url = (f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/"
            f"{os.environ['IMAGE_SHA']}/{JPG}")
     ig = composio("INSTAGRAM_GET_USER_INFO", {})["id"]
