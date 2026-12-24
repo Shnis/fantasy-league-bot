@@ -2,9 +2,9 @@ name: daily-post
 on:
   schedule:
     # GitHub often starts scheduled runs late (20-40 min, sometimes more) and can skip one.
-    # The main run starts at 11:17 Eastern, builds the post, and waits to publish at noon.
+    # The main run starts at 10:17 Eastern (it started 43 min late on 2026-12-24), builds the post, and waits to publish at noon.
     # The 12:47 and 14:17 runs are backups: they post only if nothing went out yet that day.
-    - cron: "17 11 * * *"
+    - cron: "17 10 * * *"
       timezone: "America/New_York"
     - cron: "47 12 * * *"
       timezone: "America/New_York"
