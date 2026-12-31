@@ -331,9 +331,23 @@ def held_since(C, pid, day):
     return rid
 
 
-def fantasy(stats, C):
-    """Fantasy points for a stat line under this league's scoring settings."""
-    return sum((stats.get(k) or 0) * v for k, v in (C["league"].get("scoring_settings") or {}).items())
+def season_rules(C, season=None):
+    """The scoring settings of one season. They can change between seasons (2025 took 2 points off for a
+    technical foul, 2026 does not), so a past game is always scored with its own season's rules."""
+    if season is None or str(season) == str(C["league"].get("season")):
+        return C["league"].get("scoring_settings") or {}
+    have = C.setdefault("rules", {})
+    if str(season) not in have:
+        lid = next((l for l, s in history_leagues(C) if str(s) == str(season)), None)
+        if not lid:
+            raise ValueError(f"no scoring rules found for the {season} season")
+        have[str(season)] = sleeper(f"/league/{lid}").get("scoring_settings") or {}
+    return have[str(season)]
+
+
+def fantasy(stats, C, season=None):
+    """Fantasy points for a stat line under that season's scoring settings (this season's by default)."""
+    return sum((stats.get(k) or 0) * v for k, v in season_rules(C, season).items())
 
 
 def season_stats(C):
@@ -362,7 +376,7 @@ def game_log(C, pid, season=None):
     """[{"date", "week", "fp", "game_id"}] for every game a player played in a season, oldest first (exact)."""
     log = sleeper(f"https://api.sleeper.app/stats/nba/player/{pid}?season_type=regular"
                   f"&season={season or C['league'].get('season')}&grouping=week") or {}
-    out = [{"date": g.get("date") or "", "week": int(w), "fp": fantasy(g["stats"], C), "game_id": g.get("game_id")}
+    out = [{"date": g.get("date") or "", "week": int(w), "fp": fantasy(g["stats"], C, season), "game_id": g.get("game_id")}
            for w in log for g in log[w] or [] if (g.get("stats") or {}).get("min") or (g.get("stats") or {}).get("sp")]
     return sorted(out, key=lambda g: g["date"])
 
