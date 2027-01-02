@@ -787,14 +787,15 @@ def growth(age):
     """Expected change in per-game production over the next year at this age (NBA aging curve)."""
     if age is None:
         return 0.0
-    return (.10 if age <= 21 else .05 if age <= 24 else 0 if age <= 28 else -.03 if age <= 30
+    return (.12 if age <= 21 else .08 if age <= 23 else .03 if age <= 25 else 0 if age <= 28 else -.03 if age <= 30
             else -.06 if age <= 32 else -.10 if age <= 34 else -.15)
 
 
 def dynasty_values(C):
     """{pid: {"ppg", "age", "now", "dyn", "neutral", ...}} for every rostered player.
-    ppg blends this season's per-game points (game logs) with last season's, leaning on last season when a player
-    hasn't played enough yet (injury). "now" is win-now value (reduced while he is out); "dyn" projects four seasons
+    ppg is this season's per-game points (game logs) with the last 15 games weighted as much as the whole season;
+    last season counts only for players 25 and up or when it was better (an injury year), and stands in when a player
+    hasn't played enough yet. "now" is win-now value (reduced while he is out); "dyn" projects four seasons
     on the aging curve; both reward stars more than role players (value grows faster than points above
     replacement), like dynasty trade calculators. "neutral" is the calculator-style blend of the two."""
     if "dv" in C:
@@ -815,26 +816,35 @@ def dynasty_values(C):
     base = {}
     for pid in pids:
         c, (p, _) = cur[pid], prev[pid]
+        g = c.get("games") or []
         if c["gp"] >= mg:
-            base[pid] = .75 * c["avg"] + .25 * p if p else c["avg"]
+            recent = sum(g[-15:]) / len(g[-15:]) if g else c["avg"]
+            now_form = .5 * recent + .5 * c["avg"]          # recent games count as much as the whole season
+            age = age_of(pid)
+            # last season only helps: it steadies an older player, or a player whose numbers dipped this year;
+            # a young player who is improving is judged on what he does now
+            if p and (age is None or age >= 25 or p > now_form):
+                now_form = .8 * now_form + .2 * p
+            base[pid] = now_form
         elif p:
             base[pid] = (.8 * p + .2 * c["avg"]) if c["gp"] else p
         elif c["gp"]:
             base[pid] = .7 * c["avg"]                     # few games, no history: uncertain
     ranked = sorted(base.values(), reverse=True)
-    repl = ranked[min(59, len(ranked) - 1)] * .85 if ranked else 0   # about the 60th-best: 6 starters x 10 teams
-    val = lambda x: max(0.0, x - repl) ** 1.5
+    repl = ranked[min(99, len(ranked) - 1)] if ranked else 0   # about the 100th-best: a bench-level dynasty player
+    val = lambda x: max(0.0, x - repl) ** 1.35                  # stars still count for more than role players
     out = {}
     for pid, b in base.items():
         age = age_of(pid)
         proj, dyn = b, 0.0
         for k, d in enumerate((1, .85, .7, .55)):
-            dyn += d * val(proj)
+            still = 1.0 if age is None or age + k < 35 else .6 ** (age + k - 34)   # retirement risk
+            dyn += d * still * val(proj)
             proj *= 1 + growth(None if age is None else age + k)
         dyn /= 3.1
         hurt = injury(pid).lower().startswith("out")
         now = val(b) * (.6 if hurt else 1)
-        out[pid] = {"ppg": b, "age": age, "now": now, "dyn": dyn, "neutral": .5 * now + .5 * dyn,
+        out[pid] = {"ppg": b, "age": age, "now": now, "dyn": dyn, "neutral": .3 * now + .7 * dyn,   # dynasty calculators lean long-term
                     "gp": cur[pid]["gp"], "prev": prev[pid][0], "hurt": hurt}
     C["dv"] = out
     return out
@@ -912,7 +922,7 @@ def trade_idea(C, used):
     dv, status = dynasty_values(C), team_status(C)
     if len(dv) < 40:
         return None
-    alpha = {"contending": .75, "in the middle": .5, "rebuilding": .25}
+    alpha = {"contending": .65, "in the middle": .45, "rebuilding": .2}
     season = C["league"].get("season")
 
     def best_at(rid, pos, without=()):
@@ -926,6 +936,16 @@ def trade_idea(C, used):
     picks = future_picks(C)
     roster = {r: sorted((p for p, o in C["own"].items() if o == r and p in dv and dv[p]["neutral"] > 0),
                         key=lambda p: dv[p]["neutral"], reverse=True)[:12] for r in C["teams"]}
+    recent = {p for v in recent_variants("trade_idea") for p in v.split(",")}   # don't keep pitching the same names
+    age = lambda p: dv[p]["age"] or 27
+
+    def sensible(rid, gets, gives):
+        """A deal a team in this situation would actually want: only contenders take on players 33 or older,
+        and a rebuilding team must come out younger, with a player 28 or under."""
+        st = status[rid][0]
+        if age(gets) >= 33 and st != "contending":
+            return False
+        return not (st == "rebuilding" and (age(gets) >= age(gives) or age(gets) > 28))
     best = None
     for a in C["teams"]:
         for b in C["teams"]:
@@ -933,6 +953,8 @@ def trade_idea(C, used):
                 continue
             for x in roster[a]:                    # a gives x
                 for y in roster[b]:                # b gives y
+                    if x in recent or y in recent or not sensible(a, y, x) or not sensible(b, x, y):
+                        continue
                     nx, ny = dv[x]["neutral"], dv[y]["neutral"]
                     hi = max(nx, ny)
                     if hi <= 0:
@@ -943,7 +965,7 @@ def trade_idea(C, used):
                         payer = a if ny > nx else b
                         opts = sorted(((pick_value(C, sn, rd), (sn, rd, o)) for sn, rd, o in picks.get(payer, [])
                                        if rd <= 2), reverse=True)
-                        fit = [(v, k) for v, k in opts if abs(abs(nx - ny) - .5 * v) / hi <= .12]
+                        fit = [(v, k) for v, k in opts if abs(abs(nx - ny) - .7 * v) / hi <= .12]
                         if not fit:
                             continue
                         pick = (payer, fit[-1][1], fit[-1][0])      # the smallest pick that closes the gap
@@ -954,7 +976,9 @@ def trade_idea(C, used):
                     gain_b = worth(b, x) * need(b, x) + (1 - alpha_b) * pa - worth(b, y) - (1 - alpha_b) * pb
                     if gain_a <= 0 or gain_b <= 0:
                         continue
-                    score = min(gain_a, gain_b) / hi + (.1 if {status[a][0], status[b][0]} == {"contending", "rebuilding"} else 0)
+                    score = (min(gain_a, gain_b) / hi
+                             + (.1 if {status[a][0], status[b][0]} == {"contending", "rebuilding"} else 0)
+                             + .2 * min(1.0, hi / 15))     # bigger names make a better post, if it's still fair
                     if best is None or score > best[0]:
                         best = (score, a, b, x, y, pick, gain_a, gain_b)
     if not best:
@@ -973,8 +997,8 @@ def trade_idea(C, used):
     pick_txt = lambda k: f"{rnd(k)}-round pick ({nm(k[2])}'s own)" if k[2] == pick[0] else f"{rnd(k)}-round pick (originally {nm(k[2])}'s)"
     a_plus = f"+ {rnd(pick[1])}-round pick" if pick and pick[0] == b else ""
     b_plus = f"+ {rnd(pick[1])}-round pick" if pick and pick[0] == a else ""
-    va = dv[y]["neutral"] + (.5 * pick[2] if pick and pick[0] == b else 0)
-    vb = dv[x]["neutral"] + (.5 * pick[2] if pick and pick[0] == a else 0)
+    va = dv[y]["neutral"] + (.7 * pick[2] if pick and pick[0] == b else 0)
+    vb = dv[x]["neutral"] + (.7 * pick[2] if pick and pick[0] == a else 0)
     split = round(100 * va / (va + vb))
     facts = [
         "This is a HYPOTHETICAL trade idea made up by the page, not a rumor or report. Say so clearly.",
@@ -1008,7 +1032,7 @@ def trade_idea(C, used):
             return None
         return [dict(r, why=str(i.get("why", ""))[:80]) for r, i in zip(rows, items)]
     return spec("swap", "HYPOTHETICAL TRADE IDEA", rows, facts, lead=f"the hypothetical {A} and {B} trade",
-                key=f"idea:{season}:{a}-{b}", ask=ask, after=after)
+                key=f"idea:{season}:{a}-{b}", ask=ask, after=after, variant=f"{x},{y}")
 
 
 def matchup_spotlight(C, used):
