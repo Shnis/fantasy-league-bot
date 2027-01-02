@@ -1306,9 +1306,408 @@ def throwback_spec(C, mo, rank=1):
     return spec("games", f"THROWBACK · WEEK {w}, {season}", rows, facts, key=key, lead=f"{nm(g[0])} vs {nm(g[1])} in week {w}")
 
 
+# ---------- more features (all from exact sources: verified matchup legs, official standings, game logs) ----------
+def reg_season_end(C):
+    return ((C["league"].get("settings") or {}).get("playoff_week_start") or 20) - 1
+
+
+def standings_order(C):
+    """Roster ids by official standing: wins (ties count half), then points for."""
+    t = C["teams"]
+    return sorted(t, key=lambda r: (t[r]["w"] + .5 * t[r]["t"], t[r]["pf"]), reverse=True)
+
+
+def week_scores(C):
+    """{rid: [exact weekly scores this season, oldest first]}."""
+    ex = exact_results(C, LEAGUE_ID)
+    return {rid: [ex[w][rid]["pts"] for w in sorted(ex) if rid in ex[w]] for rid in C["teams"]}
+
+
+def lock_report(C, used):
+    """This league locks one game per starter each week: the best lock, the lock that hurt, and perfect timing."""
+    w = C["scored"]
+    key = f"locks:{C['league'].get('season')}:{w}"
+    f = week_final(C, w)
+    if key in used or not f or not all("locks" in v for v in f.values()):
+        return None
+    items = []
+    for rid, v in f.items():
+        for pid in v["starters"]:
+            games = [g for g in game_log(C, pid) if g["week"] == w]
+            lock = v["locks"].get(pid)
+            lg = next((g for g in games if g["game_id"] == lock), None) if lock else None
+            if not lg:
+                continue
+            later = [g for g in games if g["date"] > lg["date"]]
+            items.append({"pid": pid, "rid": rid, "fp": lg["fp"], "date": lg["date"], "n": len(games),
+                          "later": max(later, key=lambda g: g["fp"]) if later else None,
+                          "best": max(g["fp"] for g in games)})
+    if len(items) < 10:
+        return None
+    nm = lambda r: C["teams"][r]["name"]
+    day = lambda d: f"{datetime.date.fromisoformat(d):%a %b %-d}"
+    top = max(items, key=lambda i: i["fp"])
+    hurt = max((i for i in items if i["later"] and i["later"]["fp"] > i["fp"]),
+               key=lambda i: i["later"]["fp"] - i["fp"], default=None)
+    sharp = max((i for i in items if i is not top and i["n"] >= 3 and i["fp"] == i["best"] and i["later"]),
+                key=lambda i: i["fp"] - i["later"]["fp"], default=None)
+    cards = [{"tag": "Best lock", "lines": [f"{plabel(top['pid'])} · {nm(top['rid'])}",
+                                           f"Locked {top['fp']:,.1f} on {day(top['date'])}"]}]
+    if sharp:
+        cards.append({"tag": "Perfect timing", "lines": [f"{plabel(sharp['pid'])} · {nm(sharp['rid'])}",
+                      f"Locked {sharp['fp']:,.1f} on {day(sharp['date'])}, then {sharp['later']['fp']:,.1f} after"]})
+    if hurt:
+        cards.append({"tag": "The lock that hurt", "lines": [f"{plabel(hurt['pid'])} · {nm(hurt['rid'])}",
+                      f"Locked {hurt['fp']:,.1f} on {day(hurt['date'])}, then {hurt['later']['fp']:,.1f} on {day(hurt['later']['date'])}"]})
+    facts = [f"Week {w}: in this league each starter counts one locked game a week. These are starters' locks "
+             "(exact locked games from Sleeper and game logs)."] + [f"{c['tag']}: " + "; ".join(c["lines"]) for c in cards]
+    if hurt:
+        facts.append(f"The lock that hurt cost {hurt['later']['fp'] - hurt['fp']:,.1f} points compared with the later game. "
+                     "Tease the decision, not the person.")
+    return spec("cards", f"WEEK {w} LOCK REPORT", cards, facts, key=key, lead=f"the week {w} locks")
+
+
+def coach_of_year(C, used):
+    """Lineup efficiency: official points scored as a share of Sleeper's official best-possible lineup points."""
+    raw = {r["roster_id"]: r.get("settings") or {} for r in sleeper(f"/league/{LEAGUE_ID}/rosters") or []}
+    eff = {}
+    for rid, s in raw.items():
+        pf = s.get("fpts", 0) + s.get("fpts_decimal", 0) / 100
+        pp = s.get("ppts", 0) + s.get("ppts_decimal", 0) / 100
+        if pp > 0:
+            eff[rid] = (pf / pp, pf, pp)
+    if len(eff) < 8:
+        return None
+    order = sorted(eff, key=lambda r: eff[r][0], reverse=True)
+    rows = [{"name": C["teams"][r]["name"], "big": f"{eff[r][0] * 100:.1f}%", "small": "efficiency",
+             "sub": f"{eff[r][1]:,.0f} of {eff[r][2]:,.0f} possible · {record(C['teams'][r])}"} for r in order]
+    facts = ["Lineup efficiency this season: official points scored divided by Sleeper's official potential points "
+             "(the best lineup each team could have set)."] + [
+        f"{C['teams'][r]['name']}: {eff[r][0] * 100:.1f}% ({eff[r][1]:,.1f} of {eff[r][2]:,.1f}), {record(C['teams'][r])}" for r in order]
+    return spec("list", "COACH OF THE YEAR RACE", rows, facts, lead=f"{rows[0]['name']}, the most efficient lineup setter")
+
+
+def luck_index(C, used):
+    """Real record against the all-play record (every team's score against every other team's, every week)."""
+    ex = exact_results(C, LEAGUE_ID)
+    if len(ex) < 4:
+        return None
+    ap = {r: [0.0, 0.0] for r in C["teams"]}
+    for w in ex:
+        sc = {r: v["pts"] for r, v in ex[w].items()}
+        for r, p in sc.items():
+            for o, q in sc.items():
+                if o != r:
+                    ap[r][0] += 1 if p > q else .5 if p == q else 0
+                    ap[r][1] += 0 if p > q else .5 if p == q else 1
+    luck = {}
+    for r, t in C["teams"].items():
+        g = t["w"] + t["l"] + t["t"]
+        share = ap[r][0] / max(1, sum(ap[r]))
+        luck[r] = (t["w"] + .5 * t["t"] - share * g, share * g, g)
+    order = sorted(luck, key=lambda r: luck[r][0], reverse=True)
+    sign = lambda x: "0.0" if abs(x) < .05 else f"{'+' if x > 0 else '−'}{abs(x):.1f}"
+    rows = [{"name": C["teams"][r]["name"], "big": sign(luck[r][0]), "small": "wins of luck",
+             "sub": f"{record(C['teams'][r])} · plays like {luck[r][1]:.1f}-{luck[r][2] - luck[r][1]:.1f} · all-play {ap[r][0]:.0f}-{ap[r][1]:.0f}"}
+            for r in order]
+    facts = [f"Luck index after {len(ex)} weeks: each team's real wins minus the wins it would expect from its all-play "
+             "record (its exact score each week against all nine other teams)."] + [
+        f"{C['teams'][r]['name']}: {record(C['teams'][r])}, all-play {ap[r][0]:.0f}-{ap[r][1]:.0f}, expected "
+        f"{luck[r][1]:.1f} wins, luck {luck[r][0]:+.1f}" for r in order]
+    return spec("list", "LUCK INDEX", rows, facts, lead=f"{rows[0]['name']}, the luckiest team, and {rows[-1]['name']}, the unluckiest")
+
+
+def remaining(C):
+    """{rid: [opponent rid for each regular-season week still to play]} (this week included if not scored)."""
+    out = {r: [] for r in C["teams"]}
+    for w in range(C["scored"] + 1, reg_season_end(C) + 1):
+        for a, b in pairs(w):
+            out[a].append(b)
+            out[b].append(a)
+    return out
+
+
+def clinch(C):
+    """{rid: "clinched" / "eliminated" / None} by the math alone (wins; ties on points for are not assumed)."""
+    left, t = remaining(C), C["teams"]
+    n_in = (C["league"].get("settings") or {}).get("playoff_teams") or 6
+    wins = lambda r: t[r]["w"] + .5 * t[r]["t"]
+    out = {}
+    for r in t:
+        if sum(1 for o in t if o != r and wins(o) + len(left[o]) >= wins(r)) < n_in:
+            out[r] = "clinched"
+        elif sum(1 for o in t if o != r and wins(o) > wins(r) + len(left[r])) >= n_in:
+            out[r] = "eliminated"
+        else:
+            out[r] = None
+    return out
+
+
+def playoff_picture(C, used):
+    """The race for the six playoff spots: games back, games left, and how hard each schedule is."""
+    left, scores = remaining(C), week_scores(C)
+    n_in = (C["league"].get("settings") or {}).get("playoff_teams") or 6
+    if not any(left.values()):
+        return None
+    order, t = standings_order(C), C["teams"]
+    avg = {r: sum(v) / len(v) if v else 0 for r, v in scores.items()}
+    sos = {r: sum(avg[o] for o in left[r]) / len(left[r]) if left[r] else 0 for r in t}
+    sos_rank = {r: i for i, r in enumerate(sorted(t, key=sos.get, reverse=True), 1)}
+    wins = lambda r: t[r]["w"] + .5 * t[r]["t"]
+    cut_in, cut_out = order[n_in - 1], order[n_in]
+    rows, facts = [], [f"Playoff picture: top {n_in} make it (wins first, then points for). "
+                       f"{len(left[order[0]])} regular-season weeks left. Schedule strength is the average weekly score of the opponents still to play."]
+    for i, r in enumerate(order, 1):
+        mx = wins(r) + len(left[r])
+        clinched = sum(1 for o in t if o != r and wins(o) + len(left[o]) >= wins(r)) < n_in
+        out = sum(1 for o in t if o != r and wins(o) > mx) >= n_in
+        if clinched:
+            tag = "clinched"
+        elif out:
+            tag = "eliminated"
+        elif i <= n_in:
+            d = wins(r) - wins(cut_out)
+            tag = f"+{d:g} on 7th" if d else "tied · in"
+        else:
+            d = wins(cut_in) - wins(r)
+            tag = f"{d:g} back" if d else "tied · out"
+        rows.append({"name": t[r]["name"], "big": record(t[r]), "small": tag,
+                     "sub": f"{'In' if i <= n_in else 'Out'} as the {ordinal(i)} seed · "
+                            + ("hardest" if sos_rank[r] == 1 else f"{ordinal(sos_rank[r])}-hardest") + " schedule left"})
+        facts.append(f"{i}. {t[r]['name']} {record(t[r])}, {t[r]['pf']:,.1f} points, {tag}, "
+                     f"{len(left[r])} games left, {ordinal(sos_rank[r])}-hardest remaining schedule")
+    return spec("list", "PLAYOFF PICTURE", rows, facts, lead=f"the race for the {n_in}th seed")
+
+
+def playoff_odds(C, used):
+    """Chance of making the playoffs and of a first-round bye, from 20,000 simulations of the rest of the season:
+    each team's weekly score is drawn from its own exact weekly scores (recent weeks weigh more)."""
+    import random, statistics
+    left, scores = remaining(C), week_scores(C)
+    n_in = (C["league"].get("settings") or {}).get("playoff_teams") or 6
+    byes = 2 if n_in == 6 else 0
+    if not any(left.values()) or min(len(v) for v in scores.values()) < 4:
+        return None
+    t = C["teams"]
+    model = {}
+    for r, v in scores.items():
+        mean = .5 * sum(v) / len(v) + .5 * sum(v[-4:]) / len(v[-4:])
+        model[r] = (mean, max(15.0, statistics.pstdev(v)))
+    weeks = [pairs(w) for w in range(C["scored"] + 1, reg_season_end(C) + 1)]
+    rng = random.Random(TODAY.toordinal())
+    made, bye, N = {r: 0 for r in t}, {r: 0 for r in t}, 20000
+    for _ in range(N):
+        w_ = {r: t[r]["w"] + .5 * t[r]["t"] for r in t}
+        pf = {r: t[r]["pf"] for r in t}
+        for games in weeks:
+            for a, b in games:
+                sa, sb = rng.gauss(*model[a]), rng.gauss(*model[b])
+                pf[a] += sa
+                pf[b] += sb
+                w_[a if sa > sb else b] += 1
+        seeds = sorted(t, key=lambda r: (w_[r], pf[r]), reverse=True)
+        for i, r in enumerate(seeds):
+            if i < n_in:
+                made[r] += 1
+            if i < byes:
+                bye[r] += 1
+    math = clinch(C)
+
+    def pct(x, r):
+        if math[r] == "clinched":
+            return "100%"
+        if math[r] == "eliminated":
+            return "0%"
+        p = 100 * x / N
+        return ">99%" if p > 99.4 else "<1%" if p < .5 else f"{p:.0f}%"
+    order = sorted(t, key=lambda r: (made[r], bye[r]), reverse=True)
+    bye_txt = lambda x: ">99%" if 100 * x / N > 99.4 else "<1%" if 100 * x / N < .5 else f"{100 * x / N:.0f}%"
+    rows = [{"name": t[r]["name"], "big": pct(made[r], r), "small": "playoffs",
+             "sub": f"{record(t[r])}" + (f" · first-round bye {pct(bye[r], r) if math[r] != 'clinched' else bye_txt(bye[r])}" if byes else "")}
+            for r in order]
+    facts = [f"Playoff odds from {N:,} simulations of the {len(weeks)} regular-season weeks left, using each team's exact "
+             f"weekly scores this season (the last four weeks count extra) and the real remaining schedule. Top {n_in} make it; "
+             + (f"the top {byes} get a first-round bye; " if byes else "") + "ties go to points for. These are estimates, not certainties."] + [
+        f"{t[r]['name']} ({record(t[r])}): playoffs {pct(made[r], r)}" + (f", bye {bye_txt(bye[r])}" if byes else "") for r in order]
+    return spec("list", "PLAYOFF ODDS", rows, facts, lead=f"the playoff odds, led by {rows[0]['name']}")
+
+
+def draft_order(C, used):
+    """If the season ended today: the projected next rookie draft's first round (reverse standings) and who holds
+    each pick after trades."""
+    picks = future_picks(C)
+    nxt = min((k[0] for v in picks.values() for k in v), default=None)
+    if not nxt:
+        return None
+    holder = {k[2]: rid for rid, v in picks.items() for k in v if k[0] == nxt and k[1] == 1}
+    order = list(reversed(standings_order(C)))
+    t = C["teams"]
+    rows, facts = [], [f"If the season ended today: projected {nxt} rookie draft, round 1, in reverse order of the current "
+                       "standings. This is a projection; the league's real order may depend on the playoffs."]
+    for i, orig in enumerate(order, 1):
+        h = holder.get(orig)
+        if h is None:
+            continue
+        own = h == orig
+        rows.append({"name": t[h]["name"], "big": record(t[orig]), "small": "pick's team",
+                     "sub": f"own pick · {record(t[orig])}" if own else f"via {t[orig]['name']} ({record(t[orig])})"})
+        facts.append(f"Pick {i}: held by {t[h]['name']}" + ("" if own else f", acquired from {t[orig]['name']}") + f" ({t[orig]['name']} is {record(t[orig])})")
+    if len(rows) < 8:
+        return None
+    return spec("list", f"{nxt} DRAFT ORDER IF IT ENDED TODAY", rows, facts, lead=f"who holds the top picks in {nxt}")
+
+
+def trade_winners(C, used):
+    """Every trade this season scored by what each side's incoming players have scored since, while on that team."""
+    trades = [x for x in moves(C) if x.get("type") == "trade" and x.get("status") == "complete"]
+    names = {rid: t["name"] for rid, t in C["teams"].items()}
+    mv = moves(C)
+    scored = []
+    for x in trades:
+        ms = x.get("status_updated", 0)
+        side = {}
+        for pid, rid in (x.get("adds") or {}).items():
+            until = next((m.get("status_updated") for m in mv if m.get("status_updated", 0) > ms
+                          and (pid in (m.get("drops") or {}) or (pid in (m.get("adds") or {}) and (m.get("adds") or {}).get(pid) != rid))), None)
+            start = datetime.datetime.fromtimestamp(ms / 1000, ET).date().isoformat()
+            stop = datetime.datetime.fromtimestamp(until / 1000, ET).date().isoformat() if until else "9999"
+            fp = sum(g["fp"] for g in game_log(C, pid) if start < g["date"] < stop)
+            side.setdefault(rid, []).append((pid, fp))
+        for p in x.get("draft_picks") or []:
+            side.setdefault(p["owner_id"], [])
+        if len(side) != 2 or not all(side.values()):
+            continue                                   # a side that got only picks can't be judged yet
+        (a, pa), (b, pb) = side.items()
+        ta, tb = sum(v for _, v in pa), sum(v for _, v in pb)
+        npk = lambda rid: sum(1 for p in x.get("draft_picks") or [] if p["owner_id"] == rid)
+        scored.append((abs(ta - tb), ms, (a, pa, ta, npk(a)), (b, pb, tb, npk(b))))
+    if len(scored) < 3:
+        return None
+    top = sorted(scored, key=lambda z: z[0], reverse=True)[:4]
+    cards, facts = [], ["Trades this season, scored by the fantasy points each side's incoming players have scored in their "
+                        "games since the trade while still on that team (whether started or not). Picks not yet used count for nothing yet."]
+    for margin, ms, *sides in top:
+        sides = sorted(sides, key=lambda z: z[2], reverse=True)
+        lines = []
+        for rid, got, tot, npk in sides:
+            who = ", ".join(plabel(p) for p, _ in got)
+            lines.append(f"{names.get(rid, 'a team')}: {who}" + (f" + {npk} pick{'s' if npk > 1 else ''}" if npk and got else "")
+                         + f" · {tot:,.0f} pts")
+        cards.append({"tag": f"{when(ms)}", "lines": lines})
+        facts.append(f"Trade on {when(ms)}: " + "; ".join(lines) + f"; edge {margin:,.0f} points to {names.get(sides[0][0])}")
+    return spec("cards", "TRADE WINNERS SO FAR", cards, facts, lead="the most lopsided trades of the season so far")
+
+
+def youth_movement(C, used):
+    """Each team's core age (its best eight players) against its record and status."""
+    dv, status = dynasty_values(C), team_status(C)
+    t = C["teams"]
+    core = {r: sorted((p for p, o in C["own"].items() if o == r and p in dv and dv[p]["age"]), key=lambda p: dv[p]["ppg"], reverse=True)[:8]
+            for r in t}
+    age = {r: sum(dv[p]["age"] for p in core[r]) / len(core[r]) for r in t if core[r]}
+    if len(age) < 8:
+        return None
+    order = sorted(age, key=age.get)
+    rows, facts = [], ["Core age: the average age of each team's eight best players by fantasy points per game, next to record and status."]
+    for r in order:
+        kid = min(core[r], key=lambda p: dv[p]["age"])
+        rows.append({"name": t[r]["name"], "big": f"{age[r]:.1f}", "small": "core age",
+                     "sub": f"{record(t[r])} · {status[r][0]} · youngest: {plabel(kid)} ({dv[kid]['age']})"})
+        facts.append(f"{t[r]['name']}: core age {age[r]:.1f}, {record(t[r])}, {status[r][0]}, youngest core player "
+                     f"{plabel(kid)} ({dv[kid]['age']}, {dv[kid]['ppg']:.1f} per game)")
+    return spec("list", "YOUTH MOVEMENT", rows, facts, lead=f"{rows[0]['name']}, the youngest core, and {rows[-1]['name']}, the oldest")
+
+
+def matchup_preview(C, used):
+    """This week's biggest game: records, form, and the last time they met (exact scores from both seasons)."""
+    w = C["week"]
+    key = f"preview:{C['league'].get('season')}:{w}"
+    if key in used or w <= C["scored"]:
+        return None
+    t, scores = C["teams"], week_scores(C)
+    order = standings_order(C)
+    seed = {r: i for i, r in enumerate(order, 1)}
+    games = pairs(w)
+    if not games:
+        return None
+    wp = lambda r: (t[r]["w"] + .5 * t[r]["t"]) / max(1, t[r]["w"] + t[r]["l"] + t[r]["t"])
+    a, b = max(games, key=lambda g: wp(g[0]) + wp(g[1]) - .05 * abs(seed[g[0]] - seed[g[1]]))
+    last = None
+    for lid, season in history_leagues(C):
+        for wk in sorted(exact_results(C, lid), reverse=True):
+            f = exact_results(C, lid)[wk]
+            if a in f and f[a].get("vs") == b:
+                last = (season, wk, f[a]["pts"], f[b]["pts"])
+                break
+        if last:
+            break
+    rows = []
+    for r, o in ((a, b), (b, a)):
+        v = scores[r]
+        top = [("Last week", v[-1]), ("Last 3 weeks avg", sum(v[-3:]) / len(v[-3:])), ("Best week", max(v))]
+        if last:
+            top.append((f"Last meeting (wk {last[1]}, {last[0]})", last[2] if r == a else last[3]))
+        rows.append({"name": t[r]["name"], "pts": sum(v) / len(v), "rec": f"{record(t[r])} · {ordinal(seed[r])} seed · points per week", "top": top})
+    facts = [f"Week {w} preview, the game is still to be played: {t[a]['name']} ({record(t[a])}, {ordinal(seed[a])}) vs "
+             f"{t[b]['name']} ({record(t[b])}, {ordinal(seed[b])}). Numbers are exact weekly scores."] + [
+        f"{row['name']}: averages {row['pts']:,.1f} a week; " + "; ".join(f"{k} {v:,.1f}" for k, v in row["top"]) for row in rows]
+    if last:
+        facts.append(f"Last meeting: week {last[1]} of {last[0]}, {t[a]['name']} {last[2]:,.1f}, {t[b]['name']} {last[3]:,.1f}.")
+    return spec("h2h", f"WEEK {w} MATCHUP PREVIEW", rows, facts, key=key, lead=f"{t[a]['name']} vs {t[b]['name']} this week")
+
+
+def milestone_watch(C, used):
+    """From game logs: this week's 50-point nights and season highs, plus who is heating up and cooling off."""
+    key = f"milestones:{TODAY.isocalendar()[0]}-{TODAY.isocalendar()[1]}"
+    if key in used:
+        return None
+    logs = lines(C, list(C["own"]))
+    since = str(TODAY - datetime.timedelta(days=7))
+    nm = lambda p: C["teams"][C["own"][p]]["name"]
+    big, highs, form = [], [], []
+    for p, v in logs.items():
+        g = v.get("log") or []
+        if not g:
+            continue
+        best = max(x["fp"] for x in g)
+        for x in g:
+            if x["date"] >= since and held_since(C, p, x["date"]):
+                if x["fp"] >= 50:
+                    big.append((p, x))
+                elif x["fp"] == best and len(g) >= 10:
+                    highs.append((p, x))
+        if len(g) >= 12 and not injury(p):            # never list an injured player as "cooling off"
+            f = [x["fp"] for x in g]
+            form.append((p, sum(f[-5:]) / 5 - sum(f) / len(f), sum(f[-5:]) / 5, sum(f) / len(f)))
+    day = lambda d: f"{datetime.date.fromisoformat(d):%b %-d}"
+    cards = []
+    if big:
+        cards.append({"tag": "50-point club", "lines": [f"{plabel(p)} ({nm(p)}): {x['fp']:,.1f} on {day(x['date'])}"
+                                                        for p, x in sorted(big, key=lambda z: z[1]["fp"], reverse=True)[:3]]})
+    if highs:
+        cards.append({"tag": "New season highs", "lines": [f"{plabel(p)} ({nm(p)}): {x['fp']:,.1f}"
+                                                           for p, x in sorted(highs, key=lambda z: z[1]["fp"], reverse=True)[:3]]})
+    hot = sorted(form, key=lambda z: z[1], reverse=True)[:2]
+    cold = sorted(form, key=lambda z: z[1])[:2]
+    if hot:
+        cards.append({"tag": "Heating up", "lines": [f"{plabel(p)} ({nm(p)}): {l5:,.1f} over his last 5, {avg:,.1f} on the season"
+                                                     for p, _, l5, avg in hot]})
+    if cold:
+        cards.append({"tag": "Cooling off", "lines": [f"{plabel(p)} ({nm(p)}): {l5:,.1f} over his last 5, {avg:,.1f} on the season"
+                                                      for p, _, l5, avg in cold]})
+    if len(cards) < 3:
+        return None
+    facts = ["Milestone watch from game logs of players on league rosters (fantasy points in their own games, whether "
+             "started or not), for the last seven days."] + [f"{c['tag']}: " + "; ".join(c["lines"]) for c in cards]
+    return spec("cards", "MILESTONE WATCH", cards, facts, key=key, lead="this week's biggest individual nights")
+
+
+
 FEATURES = ["draft_review", "past_trade_impact", "trade_idea", "rookie_ladder", "pick_bank", "waiver_wins",
             "form_guide", "then_and_now", "throwback", "power_rankings", "weekly_awards", "player_spotlight",
-            "waiver_wire", "standings", "past_week_grades"]
+            "waiver_wire", "standings", "past_week_grades", "lock_report", "coach_of_year", "luck_index",
+            "playoff_picture", "playoff_odds", "draft_order", "trade_winners", "youth_movement", "matchup_preview",
+            "milestone_watch"]
 
 
 def past_week_grades(C, used):
