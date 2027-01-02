@@ -1585,7 +1585,8 @@ def trade_winners(C, used):
         return None
     top = sorted(scored, key=lambda z: z[0], reverse=True)[:4]
     cards, facts = [], ["Trades this season, scored by the fantasy points each side's incoming players have scored in their "
-                        "games since the trade while still on that team (whether started or not). Picks not yet used count for nothing yet."]
+                        "games since the trade while still on that team (whether started or not). Picks not yet used count for nothing yet.",
+                        "On the graphic each line lists what that team RECEIVED. Keep straight who received and who sent each player."]
     for margin, ms, *sides in top:
         sides = sorted(sides, key=lambda z: z[2], reverse=True)
         lines = []
@@ -1594,7 +1595,11 @@ def trade_winners(C, used):
             lines.append(f"{names.get(rid, 'a team')}: {who}" + (f" + {npk} pick{'s' if npk > 1 else ''}" if npk and got else "")
                          + f" · {tot:,.0f} pts")
         cards.append({"tag": f"{when(ms)}", "lines": lines})
-        facts.append(f"Trade on {when(ms)}: " + "; ".join(lines) + f"; edge {margin:,.0f} points to {names.get(sides[0][0])}")
+        (ra, ga, pa_, _), (rb, gb, pb_, _) = sides
+        lst = lambda got: ", ".join(plabel(p) for p, _ in got)
+        facts.append(f"Trade on {when(ms)}: {names.get(ra)} RECEIVED {lst(ga)} (they have scored {pa_:,.0f} since) and SENT "
+                     f"{lst(gb)} to {names.get(rb)}; {names.get(rb)} RECEIVED {lst(gb)} ({pb_:,.0f} since) and SENT {lst(ga)}. "
+                     f"Edge: {margin:,.0f} points to {names.get(ra)}.")
     return spec("cards", "TRADE WINNERS SO FAR", cards, facts, lead="the most lopsided trades of the season so far")
 
 
