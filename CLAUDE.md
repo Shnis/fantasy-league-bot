@@ -40,7 +40,7 @@ Purple and black court theme: a solid purple "painted lane" header holds the hea
 ## Rules to keep
 - Never read or post Sleeper player nicknames; some contain slurs.
 - Keep the Claude safety check strict. A flagged post is skipped and its reason printed. "The Goypire" and "The Gimpy Gimlets" were flagged, so they are renamed in `DISPLAY_NAMES`.
-- Hypothetical trade ideas must be labeled hypothetical, never presented as rumors.
+- Hypothetical trade ideas must be labeled hypothetical, never presented as rumors. They must be deals both owners would genuinely consider: `dynasty_values()` values players on production (this season's game logs blended with last season's), a four-season aging curve and health, weighting stars above role players like trade calculators; `team_status()` labels teams contending / in the middle / rebuilding; `trade_idea()` needs both sides to gain by their own priorities and the neutral value to be within about 12% (a pick can even it). Never pair a star with a fading veteran just to fill positions.
 - No real player photos or likenesses in graphics; player posts use the illustrated jersey.
 - Headlines must not repeat the post-type label, and must be about the graphic's main feature (`lead` in the spec).
 - Trade grade and power ranking takes must each make a different point.

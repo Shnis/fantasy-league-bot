@@ -773,65 +773,239 @@ def ordinal(n):
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def trade_idea(C, used):
-    """A hypothetical trade built from roster holes: A is thin where B is deep, and the reverse."""
-    pts = season_points(C)
-    roster = {}
-    for pid, rid in C["own"].items():
-        if pts.get(pid, 0) > 0 and pos_of(pid):
-            roster.setdefault(rid, []).append(pid)
-    if len(roster) < 4:
-        return None
+def age_of(pid):
+    """A player's age today from his birth date (Sleeper's age field can lag)."""
+    p = players().get(pid) or {}
+    try:
+        b = datetime.date.fromisoformat(p.get("birth_date") or "")
+        return TODAY.year - b.year - ((TODAY.month, TODAY.day) < (b.month, b.day))
+    except ValueError:
+        return p.get("age")
 
-    def depth(rid, pos):
-        vals = sorted((pts[x] for x in roster[rid] if pos in pos_of(x)), reverse=True)
-        return sum(vals[:2])
-    D = {r: {p: depth(r, p) for p in POS} for r in roster}
-    rank = {p: {r: i for i, r in enumerate(sorted(D, key=lambda r: D[r][p], reverse=True), 1)} for p in POS}
+
+def growth(age):
+    """Expected change in per-game production over the next year at this age (NBA aging curve)."""
+    if age is None:
+        return 0.0
+    return (.10 if age <= 21 else .05 if age <= 24 else 0 if age <= 28 else -.03 if age <= 30
+            else -.06 if age <= 32 else -.10 if age <= 34 else -.15)
+
+
+def dynasty_values(C):
+    """{pid: {"ppg", "age", "now", "dyn", "neutral", ...}} for every rostered player.
+    ppg blends this season's per-game points (game logs) with last season's, leaning on last season when a player
+    hasn't played enough yet (injury). "now" is win-now value (reduced while he is out); "dyn" projects four seasons
+    on the aging curve; both reward stars more than role players (value grows faster than points above
+    replacement), like dynasty trade calculators. "neutral" is the calculator-style blend of the two."""
+    if "dv" in C:
+        return C["dv"]
+    pids = list(C["own"])
+    cur, mg = lines(C, pids), min_games(C)
+    prev_season = str(int(C["league"].get("season")) - 1)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def last(pid):
+        try:
+            g = [x["fp"] for x in game_log(C, pid, prev_season)]
+            return (sum(g) / len(g), len(g)) if len(g) >= 15 else (None, len(g))
+        except Exception:
+            return (None, 0)
+    with ThreadPoolExecutor(8) as ex:
+        prev = dict(zip(pids, ex.map(last, pids)))
+    base = {}
+    for pid in pids:
+        c, (p, _) = cur[pid], prev[pid]
+        if c["gp"] >= mg:
+            base[pid] = .75 * c["avg"] + .25 * p if p else c["avg"]
+        elif p:
+            base[pid] = (.8 * p + .2 * c["avg"]) if c["gp"] else p
+        elif c["gp"]:
+            base[pid] = .7 * c["avg"]                     # few games, no history: uncertain
+    ranked = sorted(base.values(), reverse=True)
+    repl = ranked[min(59, len(ranked) - 1)] * .85 if ranked else 0   # about the 60th-best: 6 starters x 10 teams
+    val = lambda x: max(0.0, x - repl) ** 1.5
+    out = {}
+    for pid, b in base.items():
+        age = age_of(pid)
+        proj, dyn = b, 0.0
+        for k, d in enumerate((1, .85, .7, .55)):
+            dyn += d * val(proj)
+            proj *= 1 + growth(None if age is None else age + k)
+        dyn /= 3.1
+        hurt = injury(pid).lower().startswith("out")
+        now = val(b) * (.6 if hurt else 1)
+        out[pid] = {"ppg": b, "age": age, "now": now, "dyn": dyn, "neutral": .5 * now + .5 * dyn,
+                    "gp": cur[pid]["gp"], "prev": prev[pid][0], "hurt": hurt}
+    C["dv"] = out
+    return out
+
+
+def team_status(C):
+    """{rid: (label, detail)}: contending, in the middle or rebuilding, from this season's record and points,
+    last season's record, and how old the core is."""
+    if "status" in C:
+        return C["status"]
+    dv = dynasty_values(C)
+    hist = history_leagues(C)
+    prev = {}
+    if len(hist) > 1:
+        owner_now = {r.get("owner_id"): r["roster_id"] for r in sleeper(f"/league/{LEAGUE_ID}/rosters") or []}
+        for r in sleeper(f"/league/{hist[1][0]}/rosters") or []:
+            s = r.get("settings") or {}
+            n = s.get("wins", 0) + s.get("losses", 0) + s.get("ties", 0)
+            if owner_now.get(r.get("owner_id")) and n:
+                prev[owner_now[r["owner_id"]]] = (s.get("wins", 0) + .5 * s.get("ties", 0)) / n
+    teams = C["teams"]
+    pf_rank = {r: i for i, r in enumerate(sorted(teams, key=lambda r: teams[r]["pf"]), 1)}
+    core = {r: sorted((p for p, o in C["own"].items() if o == r and p in dv), key=lambda p: dv[p]["ppg"], reverse=True)[:8]
+            for r in teams}
+    age = {r: sum(dv[p]["age"] or 27 for p in core[r]) / max(1, len(core[r])) for r in teams}
+    strength = {}
+    for r, t in teams.items():
+        n = t["w"] + t["l"] + t["t"]
+        wp = (t["w"] + .5 * t["t"]) / n if n else .5
+        strength[r] = .5 * wp + .3 * (pf_rank[r] - 1) / max(1, len(teams) - 1) + .2 * prev.get(r, .5)
+    order = sorted(teams, key=strength.get, reverse=True)
+    out = {}
+    for i, r in enumerate(order):
+        label = "contending" if i < 3 else "rebuilding" if i >= len(order) - 3 else "in the middle"
+        last = f", {prev[r] * 100:.0f}% wins last season" if r in prev else ""
+        out[r] = (label, f"{record(teams[r])}{last}, core average age {age[r]:.1f}")
+    C["status"] = out
+    return out
+
+
+def future_picks(C):
+    """{rid: [(season, round, original rid)]} for draft picks not yet used."""
+    rounds = (C["league"].get("settings") or {}).get("draft_rounds") or 3
+    done = {str(d.get("season")) for d in completed_drafts(C)}
+    tp = sleeper(f"/league/{LEAGUE_ID}/traded_picks") or []
+    this = int(C["league"].get("season") or TODAY.year)
+    seasons = sorted(x for x in {p["season"] for p in tp} | {str(this + i) for i in (1, 2, 3)} if x not in done)
+    owner = {(x, r, rid): rid for x in seasons for r in range(1, rounds + 1) for rid in C["teams"]}
+    for p in tp:
+        if (p["season"], p["round"], p["roster_id"]) in owner:
+            owner[(p["season"], p["round"], p["roster_id"])] = p["owner_id"]
+    out = {rid: [] for rid in C["teams"]}
+    for k, o in owner.items():
+        out.setdefault(o, []).append(k)
+    return out
+
+
+def pick_value(C, season, rnd):
+    """Dynasty value of a future pick: what this league's latest rookie picks in that round are worth now,
+    a little less for each year away."""
+    dv = dynasty_values(C)
+    rookie = [d for d in completed_drafts(C) if (d.get("settings") or {}).get("rounds", 0) <= 5]
+    vals = [dv[p["player_id"]]["dyn"] for d in rookie[:1] for p in draft_picks(d)
+            if p.get("round") == rnd and p["player_id"] in dv]
+    if not vals:
+        return 0.0
+    years = max(0, int(season) - int(C["league"].get("season")))
+    return sorted(vals)[len(vals) // 2] * (.9 ** years)
+
+
+def trade_idea(C, used):
+    """A hypothetical trade both owners would genuinely consider. Each side values players by its situation
+    (contenders weigh winning now, rebuilders weigh age and future value), a positional hole adds a little, and
+    the deal must be close on neutral, calculator-style value (within about 12%, evening it with a pick if needed)."""
+    dv, status = dynasty_values(C), team_status(C)
+    if len(dv) < 40:
+        return None
+    alpha = {"contending": .75, "in the middle": .5, "rebuilding": .25}
     season = C["league"].get("season")
+
+    def best_at(rid, pos, without=()):
+        return max((dv[p]["ppg"] for p, o in C["own"].items() if o == rid and p in dv and p not in without
+                    and pos in pos_of(p)), default=0)
+    depth_rank = {pos: {r: i for i, r in enumerate(sorted(C["teams"], key=lambda r: best_at(r, pos), reverse=True), 1)}
+                  for pos in POS}
+    n = len(C["teams"])
+    worth = lambda rid, p: alpha[status[rid][0]] * dv[p]["now"] + (1 - alpha[status[rid][0]]) * dv[p]["dyn"]
+    need = lambda rid, p: 1.1 if any(depth_rank[x][rid] >= n - 2 for x in pos_of(p)) else 1.0
+    picks = future_picks(C)
+    roster = {r: sorted((p for p, o in C["own"].items() if o == r and p in dv and dv[p]["neutral"] > 0),
+                        key=lambda p: dv[p]["neutral"], reverse=True)[:12] for r in C["teams"]}
     best = None
-    for a in D:
-        for b in D:
-            if a == b or f"idea:{season}:{min(a, b)}-{max(a, b)}" in used:
+    for a in C["teams"]:
+        for b in C["teams"]:
+            if a >= b or f"idea:{season}:{a}-{b}" in used:
                 continue
-            for p in POS:          # a is thin at p, b is deep at p
-                for q in POS:      # b is thin at q, a is deep at q
-                    if p == q:
+            for x in roster[a]:                    # a gives x
+                for y in roster[b]:                # b gives y
+                    nx, ny = dv[x]["neutral"], dv[y]["neutral"]
+                    hi = max(nx, ny)
+                    if hi <= 0:
                         continue
-                    score = (rank[p][a] - rank[p][b]) + (rank[q][b] - rank[q][a])
+                    pick = None
+                    gap = abs(nx - ny) / hi
+                    if gap > .12:                  # try evening it with a pick from the side getting more
+                        payer = a if ny > nx else b
+                        opts = sorted(((pick_value(C, sn, rd), (sn, rd, o)) for sn, rd, o in picks.get(payer, [])
+                                       if rd <= 2), reverse=True)
+                        fit = [(v, k) for v, k in opts if abs(abs(nx - ny) - .5 * v) / hi <= .12]
+                        if not fit:
+                            continue
+                        pick = (payer, fit[-1][1], fit[-1][0])      # the smallest pick that closes the gap
+                    pa = pick[2] if pick and pick[0] == a else 0
+                    pb = pick[2] if pick and pick[0] == b else 0
+                    alpha_a, alpha_b = alpha[status[a][0]], alpha[status[b][0]]
+                    gain_a = worth(a, y) * need(a, y) + (1 - alpha_a) * pb - worth(a, x) - (1 - alpha_a) * pa
+                    gain_b = worth(b, x) * need(b, x) + (1 - alpha_b) * pa - worth(b, y) - (1 - alpha_b) * pb
+                    if gain_a <= 0 or gain_b <= 0:
+                        continue
+                    score = min(gain_a, gain_b) / hi + (.1 if {status[a][0], status[b][0]} == {"contending", "rebuilding"} else 0)
                     if best is None or score > best[0]:
-                        best = (score, a, b, p, q)
-    if not best or best[0] < 6:
+                        best = (score, a, b, x, y, pick, gain_a, gain_b)
+    if not best:
         return None
-    _, a, b, p, q = best
-    from_b = sorted((x for x in roster[b] if p in pos_of(x)), key=lambda x: pts[x], reverse=True)
-    if not from_b:
-        return None
-    gets_a = from_b[1] if len(from_b) > 1 else from_b[0]        # B's surplus piece, not their star
-    from_a = [x for x in roster[a] if q in pos_of(x) and x != gets_a]
-    if not from_a:
-        return None
-    gets_b = min(from_a, key=lambda x: abs(pts[x] - pts[gets_a]))   # closest value match
-    n, A, B = len(D), C["teams"][a]["name"], C["teams"][b]["name"]
+    _, a, b, x, y, pick, gain_a, gain_b = best
+    A, B = C["teams"][a]["name"], C["teams"][b]["name"]
+    nm = lambda r: C["teams"][r]["name"]
+
+    def who(p):
+        d = dv[p]
+        bits = [f"age {d['age']}" if d["age"] else None, f"{cur_avg(p):,.1f} per game this season in {d['gp']} games",
+                f"{d['prev']:,.1f} per game last season" if d["prev"] else None, injury(p) or None]
+        return f"{plabel(p)} ({', '.join(b for b in bits if b)})"
+    cur_avg = lambda p: lines(C, [p])[p]["avg"]
+    rnd = lambda k: f"{k[0]} {ordinal(k[1])}"
+    pick_txt = lambda k: f"{rnd(k)}-round pick ({nm(k[2])}'s own)" if k[2] == pick[0] else f"{rnd(k)}-round pick (originally {nm(k[2])}'s)"
+    a_plus = f"+ {rnd(pick[1])}-round pick" if pick and pick[0] == b else ""
+    b_plus = f"+ {rnd(pick[1])}-round pick" if pick and pick[0] == a else ""
+    va = dv[y]["neutral"] + (.5 * pick[2] if pick and pick[0] == b else 0)
+    vb = dv[x]["neutral"] + (.5 * pick[2] if pick and pick[0] == a else 0)
+    split = round(100 * va / (va + vb))
     facts = [
         "This is a HYPOTHETICAL trade idea made up by the page, not a rumor or report. Say so clearly.",
-        f"{A} ranks {ordinal(rank[p][a])} of {n} in {p} depth and {ordinal(rank[q][a])} in {q} depth.",
-        f"{B} ranks {ordinal(rank[p][b])} of {n} in {p} depth and {ordinal(rank[q][b])} in {q} depth.",
-        f"{A} would get {plabel(gets_a, True, C)}.",
-        f"{B} would get {plabel(gets_b, True, C)}."]
-    rows = [{"team": A, "gets": plabel(gets_a), "pos": p, "pts": f"{pts[gets_a]:,.0f} pts this season",
-             "need": f"Their {p} depth ranks {ordinal(rank[p][a])} of {n}", "why": ""},
-            {"team": B, "gets": plabel(gets_b), "pos": q, "pts": f"{pts[gets_b]:,.0f} pts this season",
-             "need": f"Their {q} depth ranks {ordinal(rank[q][b])} of {n}", "why": ""}]
+        f"{A} is {status[a][0]} ({status[a][1]}). {B} is {status[b][0]} ({status[b][1]}).",
+        f"{A} would get {who(y)}" + (f" plus the {pick_txt(pick[1])}" if pick and pick[0] == b else "") + ".",
+        f"{B} would get {who(x)}" + (f" plus the {pick_txt(pick[1])}" if pick and pick[0] == a else "") + ".",
+        f"Dynasty trade value (production, age, health): {A} gets {split}%, {B} gets {100 - split}%, so it is close to even.",
+        f"Why {A} might say yes: as a {status[a][0]} team it " + ("values winning now" if status[a][0] == "contending"
+            else "values youth and future value" if status[a][0] == "rebuilding" else "balances now and later")
+        + (f", and it is thin at {'/'.join(pos_of(y))}" if need(a, y) > 1 else "") + ".",
+        f"Why {B} might say yes: as a {status[b][0]} team it " + ("values winning now" if status[b][0] == "contending"
+            else "values youth and future value" if status[b][0] == "rebuilding" else "balances now and later")
+        + (f", and it is thin at {'/'.join(pos_of(x))}" if need(b, x) > 1 else "") + ".",
+        "Both sides must sound like they would genuinely consider it; do not call it a steal for either team."]
+
+    def row(team, rid, p, plus, share):
+        d = dv[p]
+        return {"team": team, "gets": plabel(p), "plus": plus, "pos": "/".join(pos_of(p)) or "",
+                "pts": f"{cur_avg(p):,.1f} per game" + (f" · age {d['age']}" if d["age"] else ""),
+                "need": f"{status[rid][0].capitalize()} · {record(C['teams'][rid])} · {share}% of value", "why": ""}
+    rows = [row(A, a, y, a_plus, split), row(B, b, x, b_plus, 100 - split)]
     ask = ('"items": [{"team": ' + json.dumps(A) + ', "why": "under 60 characters"}, {"team": '
-           + json.dumps(B) + ', "why": "under 60 characters"}] explaining why each side might say yes')
+           + json.dumps(B) + ', "why": "under 60 characters"}] explaining why each side might say yes, '
+           "each from that team's own situation (contending or rebuilding), and making different points")
 
     def after(items, rows=rows):
         if len(items) != 2:
             return None
         return [dict(r, why=str(i.get("why", ""))[:80]) for r, i in zip(rows, items)]
     return spec("swap", "HYPOTHETICAL TRADE IDEA", rows, facts, lead=f"the hypothetical {A} and {B} trade",
-                key=f"idea:{season}:{min(a, b)}-{max(a, b)}", ask=ask, after=after)
+                key=f"idea:{season}:{a}-{b}", ask=ask, after=after)
 
 
 def matchup_spotlight(C, used):
@@ -1411,6 +1585,7 @@ body.roomy .grade{max-height:340px}body.roomy .take{font-size:34px}body.roomy .g
 .getl{font-weight:700;font-size:24px;color:var(--dim);margin-top:26px}
 .pname{font-family:'Archivo Black','Arial Black',sans-serif;font-size:52px;line-height:1.02;margin-top:6px;
  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.plus{font-family:'Archivo Black','Arial Black',sans-serif;font-size:30px;color:#c9b3ff;margin-top:8px}
 .pr{display:flex;align-items:center;gap:18px;margin-top:20px;font-weight:700;font-size:25px;color:var(--dim)}
 .pos{background:var(--lane);color:#fff;font-family:'Anton',Impact,sans-serif;font-size:40px;padding:4px 16px}
 .need{font-weight:700;font-size:25px;color:var(--chalk);margin-top:18px}
@@ -1509,6 +1684,7 @@ def render_html(kind, topic, rows, headline, league_name):
     elif kind == "swap":
         body = '<div class="duo">' + "".join(
             f'<div><div class="tm">{logo_html(r["team"], 96)}<span>{e(r["team"])}</span></div><div class="getl">Gets</div><div class="pname">{e(r["gets"])}</div>'
+            + (f'<div class="plus">{e(r["plus"])}</div>' if r.get("plus") else "") +
             f'<div class="pr"><span class="pos">{e(r["pos"])}</span><span>{e(r["pts"])}</span></div><div class="need">{e(r["need"])}</div>'
             f'<div class="why">{e(r["why"])}</div></div>' for r in rows) + "</div>"
     elif kind == "draft":
