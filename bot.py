@@ -10,7 +10,7 @@ GRAPHQL = "https://api.sleeper.app/graphql"   # public, no login: matchup_legs_r
 MODEL = "claude-haiku-5-5"          # for sharper writing you can try "claude-sonnet-5-5"
 ET = ZoneInfo("America/New_York")
 # Show a different team name on Instagram without changing it in Sleeper, e.g. {"Old name": "New name"}
-DISPLAY_NAMES = {"The Goypire": "The Empire", "The Gimpy Gimlets": "The Gimlets"}
+DISPLAY_NAMES = {"The Goypire": "The Empire", "The Gimpy Gimlets": "The Gimlets", "The Ginea Gimlets": "The Guinea Gimlets"}
 # Jersey look per team (use the name as shown on Instagram). Teams left out get colors read from
 # their Sleeper team logo, or automatic colors if they have no logo.
 # "script" is the word written across the chest, e.g. {"Lithuania Lettuce": {"primary": "#1f6f3a",
