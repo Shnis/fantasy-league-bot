@@ -979,8 +979,11 @@ def trade_idea(C, used):
     facts = [
         "This is a HYPOTHETICAL trade idea made up by the page, not a rumor or report. Say so clearly.",
         f"{A} is {status[a][0]} ({status[a][1]}). {B} is {status[b][0]} ({status[b][1]}).",
-        f"{A} would get {who(y)}" + (f" plus the {pick_txt(pick[1])}" if pick and pick[0] == b else "") + ".",
-        f"{B} would get {who(x)}" + (f" plus the {pick_txt(pick[1])}" if pick and pick[0] == a else "") + ".",
+        f"{A} sends {plabel(x)}" + (f" and its {pick_txt(pick[1])}" if pick and pick[0] == a else "")
+        + f" to {B}, and receives {who(y)}, who is on {B} now" + (f", plus {B}'s {pick_txt(pick[1])}" if pick and pick[0] == b else "") + ".",
+        f"{B} sends {plabel(y)}" + (f" and its {pick_txt(pick[1])}" if pick and pick[0] == b else "")
+        + f" to {A}, and receives {who(x)}, who is on {A} now" + (f", plus {A}'s {pick_txt(pick[1])}" if pick and pick[0] == a else "") + ".",
+        "Keep straight who sends what: each player moves FROM the team he is on now TO the other team.",
         f"Dynasty trade value (production, age, health): {A} gets {split}%, {B} gets {100 - split}%, so it is close to even.",
         f"Why {A} might say yes: as a {status[a][0]} team it " + ("values winning now" if status[a][0] == "contending"
             else "values youth and future value" if status[a][0] == "rebuilding" else "balances now and later")
